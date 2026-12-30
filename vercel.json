@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    { "path": "/api/cron/refill", "schedule": "0 18 * * *" }
+  ],
+  "functions": {
+    "api/cron/refill.js": { "maxDuration": 60 },
+    "api/mcq.js": { "maxDuration": 60 },
+    "api/ask.js": { "maxDuration": 60 },
+    "api/attempt.js": { "maxDuration": 30 }
+  }
+}
