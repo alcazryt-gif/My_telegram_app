@@ -1,0 +1,156 @@
+// ============================================================
+// POST /api/attempt   { questionId, selected, timeMs }
+//   Verified first-attempt scoring. Correctness is computed HERE
+//   against questions.answer; unique(telegram_id, question_id)
+//   guarantees only the first attempt ever scores. Returns the
+//   reveal payload + the user's authoritative today standing.
+//
+// GET /api/attempt?view=rank     -> today's IST leaderboard + me
+// GET /api/attempt?view=profile  -> totals, streak, last 7 days,
+//                                   per-subject mastery for Profile
+// Auth: X-Telegram-Init-Data on every call.
+// ============================================================
+const { authFromRequest } = require('./_auth');
+const sb = require('./_supabase');
+
+const prevDay = (d) => new Date(Date.parse(d + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+const shiftDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const istDateOf = (ts) => new Date(new Date(ts).getTime() + 19800000).toISOString().slice(0, 10);
+
+async function touchUser(u) {
+  await sb.insert('users', {
+    telegram_id: u.id, username: u.username || null, first_name: u.first_name || null,
+    last_name: u.last_name || null, photo_url: u.photo_url || null, last_seen_at: new Date().toISOString()
+  }, { upsert: true, onConflict: 'telegram_id', returning: false });
+}
+
+module.exports = async (req, res) => {
+  try {
+    const auth = authFromRequest(req);
+    if (!auth.ok) return res.status(401).json({ error: 'Telegram auth failed', reason: auth.reason });
+    if (!sb.configured()) return res.status(503).json({ error: 'Supabase not configured' });
+    const u = auth.user;
+    const day = sb.istDay();
+    res.setHeader('Cache-Control', 'no-store');
+
+    // ---------------- GET: rank / profile ----------------
+    if (req.method === 'GET') {
+      const view = new URL(req.url, 'http://local').searchParams.get('view') || 'rank';
+
+      if (view === 'rank') {
+        const [top, me, total] = await Promise.all([
+          sb.select('daily_leaderboard', `day=eq.${day}&order=rank.asc&limit=50`),
+          sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
+          sb.request(`daily_leaderboard?day=eq.${day}&select=telegram_id`, { prefer: 'count=exact', range: '0-0' })
+        ]);
+        if (!top.ok) throw new Error(top.error);
+        if (!me.ok) throw new Error(me.error);
+        return res.json({ day, total: total.count || 0, top: top.data, me: me.data[0] || null });
+      }
+
+      if (view === 'profile') {
+        await touchUser(u);
+        const [meToday, userRow, atts] = await Promise.all([
+          sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
+          sb.select('users', `telegram_id=eq.${u.id}&select=created_at,first_name,last_name,username,photo_url`),
+          sb.selectPages('attempts', `telegram_id=eq.${u.id}&select=subject,is_correct,created_at&order=created_at.desc`, { pageSize: 1000, maxPages: 3 })
+        ]);
+        if (!meToday.ok) throw new Error(meToday.error);
+
+        let correct = 0;
+        const byDay = new Map();
+        const bySub = new Map();
+        for (const a of atts) {
+          if (a.is_correct) correct++;
+          const d = istDateOf(a.created_at);
+          const de = byDay.get(d) || { answered: 0, correct: 0 };
+          de.answered++; if (a.is_correct) de.correct++;
+          byDay.set(d, de);
+          const se = bySub.get(a.subject) || { answered: 0, correct: 0 };
+          se.answered++; if (a.is_correct) se.correct++;
+          bySub.set(a.subject, se);
+        }
+        const answered = atts.length;
+        const totals = {
+          answered, correct,
+          accuracy: answered ? Math.round((correct / answered) * 1000) / 10 : 0,
+          score: correct * 4 - (answered - correct)
+        };
+
+        let streak = 0, cursor = day;
+        if (!byDay.has(cursor)) cursor = prevDay(cursor); // today not played yet: streak survives until IST midnight
+        while (byDay.has(cursor)) { streak++; cursor = prevDay(cursor); }
+        let bestStreak = 0, run = 0, last = null;
+        for (const d of [...byDay.keys()].sort()) {
+          run = last && prevDay(d) === last ? run + 1 : 1;
+          if (run > bestStreak) bestStreak = run;
+          last = d;
+        }
+        const last7 = [];
+        for (let i = 6; i >= 0; i--) {
+          const d = shiftDay(day, -i);
+          const e = byDay.get(d) || { answered: 0, correct: 0 };
+          last7.push({ date: d, answered: e.answered, correct: e.correct });
+        }
+        const subjects = [...bySub.entries()].map(([subject, s]) => ({
+          subject, answered: s.answered, correct: s.correct,
+          accuracy: Math.round((s.correct / s.answered) * 1000) / 10
+        })).sort((a, b) => a.accuracy - b.accuracy);
+
+        return res.json({
+          day, user: { telegram_id: u.id, ...(userRow.ok && userRow.data[0] ? userRow.data[0] : {}) },
+          today: meToday.data[0] || null, totals, streak, bestStreak, last7, subjects
+        });
+      }
+      return res.status(400).json({ error: 'view must be rank or profile' });
+    }
+
+    // ---------------- POST: verified attempt ----------------
+    if (req.method === 'POST') {
+      let b = req.body;
+      if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }
+      b = b || {};
+      const qid = String(b.questionId || '');
+      const selected = Number(b.selected);
+      const timeMs = Math.max(0, Math.min(600000, Number(b.timeMs) || 0));
+      if (!/^[0-9a-f-]{36}$/i.test(qid) || !Number.isInteger(selected) || selected < 0 || selected > 3) {
+        return res.status(400).json({ error: 'Invalid attempt payload' });
+      }
+
+      const qr = await sb.select('questions', `id=eq.${qid}&select=*`);
+      if (!qr.ok || !qr.data.length) return res.status(404).json({ error: 'Question not found' });
+      const q = qr.data[0];
+      const correct = selected === q.answer;
+
+      const ins = await sb.insert('attempts', {
+        telegram_id: u.id, question_id: q.id, subject: q.subject,
+        selected, is_correct: correct, time_ms: timeMs
+      });
+      let already = false, prior = null;
+      if (!ins.ok) {
+        if (ins.status === 409) {
+          already = true;
+          const ex = await sb.select('attempts', `telegram_id=eq.${u.id}&question_id=eq.${qid}&select=*`);
+          if (ex.ok && ex.data.length) prior = ex.data[0];
+        } else throw new Error(ins.error);
+      }
+
+      await touchUser(u);
+      const me = await sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`);
+
+      return res.json({
+        correct: already && prior ? prior.is_correct : correct,
+        selected: already && prior ? prior.selected : selected,
+        answer: q.answer, explanation: q.explanation, distractors: q.distractors,
+        pearl: q.pearl, topic: q.topic, subject: q.subject,
+        alreadyAttempted: already, day,
+        today: me.ok && me.data[0] ? me.data[0] : null
+      });
+    }
+
+    return res.status(405).json({ error: 'GET or POST only' });
+  } catch (e) {
+    console.error('attempt', e);
+    return res.status(502).json({ error: 'Attempt service failed', detail: String(e.message || e) });
+  }
+};
