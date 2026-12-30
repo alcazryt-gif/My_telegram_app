@@ -3,356 +3,492 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Meowth · NEET PG</title>
+  <title>NEET PG</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --bg: #f4f1ea;
-      --paper: #fcfbf8;
-      --ink: #18181b;
-      --muted: #686870;
-      --hair: rgba(24, 24, 27, 0.12);
-      --accent: #0f5c54;
-      --accent-ink: #f4faf9;
-      --accent-tint: rgba(15, 92, 84, 0.09);
-      --ok: #15803d;
-      --ok-tint: rgba(21, 128, 61, 0.11);
-      --bad: #b91c1c;
-      --bad-tint: rgba(185, 28, 28, 0.11);
-      --tg-bot-inset: max(
+      --bg-canvas: #F5F5F7;
+      --bg-surface: #FFFFFF;
+      --bg-surface-secondary: #E5E5EA;
+      --glass-bg: rgba(255, 255, 255, 0.58);
+      --glass-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.7), 0 8px 24px rgba(0, 0, 0, 0.10);
+      --text-primary: #1D1D1F;
+      --text-secondary: #86868B;
+      --border-hairline: rgba(0, 0, 0, 0.08);
+      --accent-primary: #007AFF;
+      --accent-tint: rgba(0, 122, 255, 0.12);
+      --ok: #34C759;
+      --ok-tint: rgba(52, 199, 89, 0.12);
+      --bad: #FF3B30;
+      --bad-tint: rgba(255, 59, 48, 0.12);
+      --safe-bottom: max(
+        16px,
         var(--tg-safe-area-inset-bottom, 0px),
-        var(--tg-content-safe-area-inset-bottom, 0px)
+        var(--tg-content-safe-area-inset-bottom, 0px),
+        env(safe-area-inset-bottom, 0px)
       );
     }
 
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1114;
-        --paper: #16191e;
-        --ink: #f3f4f6;
-        --muted: #9ca3af;
-        --hair: rgba(243, 244, 246, 0.12);
-        --accent: #34d399;
-        --accent-ink: #062018;
-        --accent-tint: rgba(52, 211, 153, 0.12);
-        --ok: #4ade80;
-        --ok-tint: rgba(74, 222, 128, 0.13);
-        --bad: #f87171;
-        --bad-tint: rgba(248, 113, 113, 0.13);
-      }
+    [data-theme="dark"] {
+      --bg-canvas: #000000;
+      --bg-surface: #1C1C1E;
+      --bg-surface-secondary: #2C2C2E;
+      --glass-bg: rgba(38, 38, 42, 0.58);
+      --glass-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 8px 24px rgba(0, 0, 0, 0.45);
+      --text-primary: #F5F5F7;
+      --text-secondary: #98989D;
+      --border-hairline: rgba(255, 255, 255, 0.12);
+      --accent-primary: #0A84FF;
+      --accent-tint: rgba(10, 132, 255, 0.18);
+      --ok: #30D158;
+      --ok-tint: rgba(48, 209, 88, 0.16);
+      --bad: #FF453A;
+      --bad-tint: rgba(255, 69, 58, 0.16);
     }
 
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
 
     body {
       margin: 0;
-      padding: 16px 16px calc(116px + var(--tg-bot-inset));
-      background: var(--bg);
-      color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      min-height: 100dvh;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+      font-size: 15px;
+      line-height: 1.48;
       -webkit-font-smoothing: antialiased;
     }
 
-    .shell { max-width: 580px; margin: 0 auto; }
+    .app {
+      width: 100%;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 12px 16px calc(108px + var(--safe-bottom));
+    }
 
-    .masthead {
+    /* Liquid Glass helper */
+    .glass {
+      background: var(--glass-bg);
+      -webkit-backdrop-filter: blur(26px) saturate(200%);
+      backdrop-filter: blur(26px) saturate(200%);
+      box-shadow: var(--glass-highlight);
+      border: 0.5px solid var(--border-hairline);
+    }
+
+    /* Spring tap feedback */
+    .tap {
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .tap:active {
+      transform: scale(0.95);
+    }
+
+    /* Sticky Top Glass Header */
+    .top-bar {
+      position: sticky;
+      top: 10px;
+      z-index: 30;
       display: flex;
+      align-items: center;
       justify-content: space-between;
-      align-items: flex-end;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--hair);
+      padding: 8px 10px 8px 16px;
+      border-radius: 9999px;
       margin-bottom: 14px;
     }
-    .masthead h1 {
-      margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: 24px;
-      font-weight: 500;
+    .top-title {
+      font-size: 16px;
+      font-weight: 600;
       letter-spacing: -0.02em;
-      line-height: 1.1;
     }
-    .masthead .sub {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 3px;
-    }
-    .counter {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    .counter strong { display: block; font-size: 18px; font-weight: 650; line-height: 1.1; }
-    .counter span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-
-    .toolbar {
+    .top-right {
       display: flex;
-      gap: 6px;
+      align-items: center;
+      gap: 8px;
+    }
+    .count-pill {
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: var(--bg-surface-secondary);
+    }
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      border: 0.5px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    /* Segmented Capsule */
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 4px;
+      border-radius: 9999px;
+      margin-bottom: 14px;
+    }
+    .seg button {
+      height: 34px;
+      border: none;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Subject Group Pills */
+    .pill-row {
+      display: flex;
+      gap: 8px;
       overflow-x: auto;
       scrollbar-width: none;
-      margin-bottom: 10px;
+      padding: 2px 0 12px;
     }
-    .toolbar::-webkit-scrollbar { display: none; }
-
-    .chip {
+    .pill-row::-webkit-scrollbar { display: none; }
+    .pill {
       flex: 0 0 auto;
-      padding: 6px 12px;
-      border-radius: 8px;
-      border: 1px solid var(--hair);
-      background: transparent;
-      color: var(--muted);
-      font-size: 12.5px;
-      cursor: pointer;
-    }
-    .chip.active {
-      background: var(--ink);
-      color: var(--bg);
-      border-color: var(--ink);
-      font-weight: 550;
-    }
-
-    .controls-grid {
-      display: grid;
-      grid-template-columns: 1.3fr 0.7fr;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-
-    select, input, textarea {
-      width: 100%;
-      border: 1px solid var(--hair);
-      background: var(--paper);
-      color: var(--ink);
-      border-radius: 10px;
-      padding: 10px 12px;
-      font-size: 13.5px;
-      font-family: inherit;
-      outline: none;
-    }
-    select:focus, input:focus, textarea:focus { border-color: var(--accent); }
-
-    .rev-btn {
-      border: 1px solid var(--hair);
-      background: var(--paper);
-      color: var(--muted);
-      border-radius: 10px;
-      padding: 10px;
-      font-size: 12.5px;
-      font-weight: 550;
-      cursor: pointer;
-    }
-    .rev-btn.on {
-      border-color: var(--accent);
-      background: var(--accent-tint);
-      color: var(--ink);
-    }
-
-    .mode-row {
-      display: flex;
-      gap: 14px;
-      margin-bottom: 10px;
+      border: 0.5px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 7px 14px;
+      border-radius: 9999px;
       font-size: 13px;
-    }
-    .mode-link {
-      border: none;
-      background: none;
-      padding: 0 0 3px;
-      color: var(--muted);
+      font-weight: 500;
+      font-family: inherit;
       cursor: pointer;
-      border-bottom: 2px solid transparent;
     }
-    .mode-link.active {
-      color: var(--ink);
+    .pill.active {
+      background: var(--accent-tint);
+      color: var(--accent-primary);
+      border-color: transparent;
       font-weight: 600;
-      border-bottom-color: var(--accent);
     }
 
-    .go-btn {
+    /* Crisp Surface Cards */
+    .card {
+      background: var(--bg-surface);
+      border-radius: 20px;
+      border: 0.5px solid var(--border-hairline);
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .card-pad {
+      padding: 16px;
+    }
+    .list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .list-row:last-child {
+      border-bottom: none;
+    }
+    .row-label {
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .row-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: block;
+    }
+
+    select, input[type="text"], textarea {
       width: 100%;
       border: none;
-      border-radius: 11px;
-      padding: 13px;
-      background: var(--accent);
-      color: var(--accent-ink);
-      font-size: 14.5px;
-      font-weight: 650;
-      cursor: pointer;
-      margin-top: 2px;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+      padding: 0;
     }
-    .go-btn:disabled { opacity: 0.55; }
+    select {
+      text-align: right;
+      max-width: 65%;
+      font-weight: 500;
+      color: var(--accent-primary);
+    }
+    textarea {
+      resize: none;
+      line-height: 1.45;
+    }
 
-    .sheet {
-      margin-top: 16px;
-      padding: 18px 16px;
-      border-radius: 14px;
-      background: var(--paper);
-      border: 1px solid var(--hair);
+    /* Toggle Capsule */
+    .toggle-btn {
+      border: none;
+      padding: 6px 12px;
+      border-radius: 9999px;
+      background: var(--bg-surface-secondary);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
     }
+    .toggle-btn.on {
+      background: var(--accent-tint);
+      color: var(--accent-primary);
+    }
+
+    /* Primary & Secondary Capsule Buttons */
+    .btn-primary {
+      width: 100%;
+      height: 48px;
+      border: none;
+      border-radius: 9999px;
+      background: var(--accent-primary);
+      color: #FFFFFF;
+      font-size: 15.5px;
+      font-weight: 600;
+      font-family: inherit;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-primary:disabled { opacity: 0.55; }
+
+    .btn-secondary {
+      width: 100%;
+      height: 44px;
+      border: none;
+      border-radius: 9999px;
+      background: var(--accent-tint);
+      color: var(--accent-primary);
+      font-size: 14.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+
+    /* Question & Options */
     .eyebrow {
-      font-size: 11px;
+      font-size: 11.5px;
+      font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
       margin-bottom: 8px;
     }
-    .stem {
+    .vignette {
       margin: 0 0 14px;
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: 17px;
-      line-height: 1.55;
+      font-size: 15.5px;
+      line-height: 1.52;
+      letter-spacing: -0.01em;
     }
-
     .choice {
       width: 100%;
       display: flex;
       align-items: flex-start;
       gap: 10px;
       text-align: left;
-      padding: 11px 12px;
+      padding: 12px;
       margin-top: 8px;
-      border-radius: 10px;
-      border: 1px solid var(--hair);
-      background: transparent;
-      color: var(--ink);
-      font-size: 13.5px;
+      border-radius: 14px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 14.5px;
       line-height: 1.4;
+      font-family: inherit;
       cursor: pointer;
     }
     .badge {
-      flex: 0 0 22px;
-      height: 22px;
-      border-radius: 6px;
+      flex: 0 0 24px;
+      height: 24px;
+      border-radius: 9999px;
       display: grid;
       place-items: center;
-      font-size: 11.5px;
-      font-weight: 700;
-      background: var(--bg);
-      border: 1px solid var(--hair);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
     }
     .choice.correct { border-color: var(--ok); background: var(--ok-tint); }
+    .choice.correct .badge { background: var(--ok); color: #fff; border-color: transparent; }
     .choice.wrong { border-color: var(--bad); background: var(--bad-tint); }
+    .choice.wrong .badge { background: var(--bad); color: #fff; border-color: transparent; }
 
-    .explanation {
+    .notes {
       margin-top: 14px;
-      padding-top: 12px;
-      border-top: 1px solid var(--hair);
-      font-size: 13.5px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-hairline);
+      font-size: 14px;
     }
     .pearl {
       margin-top: 10px;
       padding: 10px 12px;
-      border-left: 3px solid var(--accent);
-      background: var(--accent-tint);
-      border-radius: 0 8px 8px 0;
-      font-size: 13px;
-    }
-
-    .err { color: var(--bad); font-size: 13px; margin-top: 10px; }
-    .disclaimer { margin-top: 16px; font-size: 11px; color: var(--muted); text-align: center; }
-
-    /* Floating, high-visibility bottom dock */
-    .dock-wrap {
-      position: fixed;
-      left: 14px;
-      right: 14px;
-      bottom: calc(14px + var(--tg-bot-inset));
-      z-index: 40;
-      pointer-events: none;
-    }
-    .dock {
-      max-width: 520px;
-      margin: 0 auto;
-      pointer-events: auto;
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
-      padding: 5px;
-      border-radius: 16px;
-      background: var(--paper);
-      border: 1px solid var(--hair);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
-    }
-    .dock button {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      padding: 9px 6px;
       border-radius: 12px;
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .dock button.active {
       background: var(--accent-tint);
-      color: var(--accent);
+      color: var(--text-primary);
+      font-size: 13.5px;
     }
 
+    .err {
+      color: var(--bad);
+      font-size: 13px;
+      margin: 10px 4px 0;
+    }
+
+    /* Stats Grid */
     .metrics {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
-      margin-top: 12px;
     }
     .metric {
-      padding: 14px;
-      border-radius: 12px;
-      border: 1px solid var(--hair);
-      background: var(--paper);
+      background: var(--bg-surface);
+      border: 0.5px solid var(--border-hairline);
+      border-radius: 20px;
+      padding: 16px;
     }
-    .metric strong { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-    .metric span { font-size: 12px; color: var(--muted); }
+    .metric strong {
+      display: block;
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric span {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Floating Bottom Liquid Glass Dock */
+    .dock-wrap {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: var(--safe-bottom);
+      z-index: 40;
+      pointer-events: none;
+    }
+    .dock {
+      max-width: 448px;
+      margin: 0 auto;
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 5px;
+      border-radius: 9999px;
+    }
+    .dock button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 8px 6px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: inherit;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .dock button.active {
+      background: var(--accent-tint);
+      color: var(--accent-primary);
+    }
+
+    .disclaimer {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
   </style>
 </head>
 <body>
-  <div class="shell">
-    <header class="masthead">
-      <div>
-        <h1>Clinical Desk</h1>
-        <div class="sub" id="deskSub">NEET PG · 19 subjects</div>
-      </div>
-      <div class="counter">
-        <strong id="hdrSolved">0</strong>
-        <span>Today</span>
+  <div class="app">
+    <header class="top-bar glass">
+      <div class="top-title">NEET PG</div>
+      <div class="top-right">
+        <span class="count-pill" id="hdrSolved">0 today</span>
+        <button id="themeBtn" class="icon-btn tap" type="button" aria-label="Toggle theme"></button>
       </div>
     </header>
 
-    <section id="panePractice">
-      <div class="mode-row">
-        <button id="mMcq" class="mode-link active" type="button">Case MCQ</button>
-        <button id="mDoubt" class="mode-link" type="button">Doubt Desk</button>
+    <!-- PRACTICE -->
+    <main id="panePractice">
+      <div class="seg glass">
+        <button id="mMcq" class="active tap" type="button">Case MCQ</button>
+        <button id="mDoubt" class="tap" type="button">Doubt</button>
       </div>
 
-      <div class="toolbar" id="groupBar"></div>
+      <div class="pill-row" id="groupBar"></div>
 
-      <div class="controls-grid">
-        <select id="subjectSel" aria-label="Subject"></select>
-        <button id="revBtn" class="rev-btn" type="button">2-Day Rev: Off</button>
-      </div>
-
-      <input id="topicInp" type="text" placeholder="Topic (optional, e.g., DKA, ectopic, Horner)" />
-      <textarea id="doubtInp" rows="3" placeholder="Paste MCQ or doubt..." style="display:none;"></textarea>
-
-      <button id="goBtn" class="go-btn" type="button">Generate Case</button>
-      <div id="err" class="err"></div>
-      <div id="paneResult"></div>
-    </section>
-
-    <section id="paneBoard" style="display:none;">
-      <div class="sheet">
-        <div class="eyebrow">Daily Board · IST</div>
-        <p class="stem" style="font-size:15px;">
-          Verified first-attempt MCQs determine daily rank. Database &amp; Telegram HMAC sync are next.
-        </p>
-        <div class="metrics">
-          <div class="metric"><strong id="bSolved">0</strong><span>Solved today</span></div>
-          <div class="metric"><strong>—</strong><span>Global rank</span></div>
+      <div class="card">
+        <div class="list-row">
+          <span class="row-label">Subject</span>
+          <select id="subjectSel" aria-label="NEET PG Subject"></select>
+        </div>
+        <div class="list-row">
+          <div>
+            <span class="row-label">2-Day Revision</span>
+            <span class="row-sub">Ultra-short traps &amp; buzzwords</span>
+          </div>
+          <button id="revBtn" class="toggle-btn tap" type="button">Off</button>
+        </div>
+        <div class="list-row" id="topicRow">
+          <input id="topicInp" type="text" placeholder="Optional topic (e.g., DKA, ectopic)" />
+        </div>
+        <div class="list-row" id="doubtRow" style="display:none;">
+          <textarea id="doubtInp" rows="3" placeholder="Paste an MCQ or concept doubt..."></textarea>
         </div>
       </div>
+
+      <button id="goBtn" class="btn-primary tap" type="button">Generate Case</button>
+      <div id="err" class="err"></div>
+      <div id="paneResult" style="margin-top:14px;"></div>
+    </main>
+
+    <!-- LEADERBOARD -->
+    <section id="paneBoard" style="display:none;">
+      <div class="card card-pad">
+        <div class="eyebrow">Daily Leaderboard · IST</div>
+        <p class="vignette" style="margin-bottom:0;">
+          Ranked by verified first-attempt MCQs solved each day. Database sync and Telegram HMAC verification are up next.
+        </p>
+      </div>
+      <div class="metrics">
+        <div class="metric"><strong id="bSolved">0</strong><span>Solved today</span></div>
+        <div class="metric"><strong>—</strong><span>Global rank</span></div>
+      </div>
     </section>
 
+    <!-- PROFILE -->
     <section id="paneProfile" style="display:none;">
-      <div class="sheet">
-        <div class="eyebrow">Candidate</div>
-        <div id="pName" style="font-size:18px;font-weight:650;">Candidate</div>
-        <div id="pHandle" style="font-size:12.5px;color:var(--muted);margin-top:2px;">Telegram Mini App</div>
+      <div class="card card-pad">
+        <div class="eyebrow">Account</div>
+        <div id="pName" style="font-size:18px;font-weight:650;letter-spacing:-0.02em;">Candidate</div>
+        <div id="pHandle" style="font-size:13px;color:var(--text-secondary);margin-top:2px;">Telegram Mini App</div>
       </div>
       <div class="metrics">
         <div class="metric"><strong id="pSolved">0</strong><span>Answered</span></div>
@@ -360,14 +496,24 @@
       </div>
     </section>
 
-    <div class="disclaimer">Exam-prep study aid only · Not clinical advice or official recall.</div>
+    <div class="disclaimer">AI exam-prep aid only · Not clinical advice or official recall.</div>
   </div>
 
+  <!-- Floating Bottom Dock -->
   <div class="dock-wrap">
-    <nav class="dock" aria-label="Sections">
-      <button id="dPractice" class="active" type="button">Practice</button>
-      <button id="dBoard" type="button">Leaderboard</button>
-      <button id="dProfile" type="button">Profile</button>
+    <nav class="dock glass" aria-label="Navigation">
+      <button id="dPractice" class="active tap" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        Practice
+      </button>
+      <button id="dBoard" class="tap" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+        Rank
+      </button>
+      <button id="dProfile" class="tap" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+        Profile
+      </button>
     </nav>
   </div>
 
@@ -378,6 +524,47 @@
       tg.expand();
       if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
     }
+
+    const haptic = (type = "light") => {
+      try { tg?.HapticFeedback?.impactOccurred?.(type); } catch {}
+    };
+
+    const SUN_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>';
+    const MOON_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+    const themeBtn = document.getElementById("themeBtn");
+
+    function resolveTheme() {
+      const saved = localStorage.getItem("neetpg_theme");
+      if (saved === "light" || saved === "dark") return saved;
+      if (tg?.colorScheme === "dark" || tg?.colorScheme === "light") return tg.colorScheme;
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      themeBtn.innerHTML = theme === "dark" ? SUN_SVG : MOON_SVG;
+      const bg = theme === "dark" ? "#000000" : "#F5F5F7";
+      try {
+        tg?.setHeaderColor?.(bg);
+        tg?.setBackgroundColor?.(bg);
+      } catch {}
+    }
+
+    applyTheme(resolveTheme());
+
+    themeBtn.onclick = () => {
+      haptic("light");
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      localStorage.setItem("neetpg_theme", next);
+      applyTheme(next);
+    };
+
+    try {
+      tg?.onEvent?.("themeChanged", () => {
+        if (!localStorage.getItem("neetpg_theme")) applyTheme(resolveTheme());
+      });
+    } catch {}
 
     const SUBJECTS = [
       ["Anatomy", "Pre"], ["Physiology", "Pre"], ["Biochemistry", "Pre"],
@@ -398,7 +585,9 @@
         return d.day === istDay()
           ? { day: d.day, solved: d.solved || 0, correct: d.correct || 0 }
           : { day: istDay(), solved: 0, correct: 0 };
-      } catch { return { day: istDay(), solved: 0, correct: 0 }; }
+      } catch {
+        return { day: istDay(), solved: 0, correct: 0 };
+      }
     })();
 
     let group = "All";
@@ -410,6 +599,8 @@
     const groupBar = document.getElementById("groupBar");
     const subjectSel = document.getElementById("subjectSel");
     const revBtn = document.getElementById("revBtn");
+    const topicRow = document.getElementById("topicRow");
+    const doubtRow = document.getElementById("doubtRow");
     const topicInp = document.getElementById("topicInp");
     const doubtInp = document.getElementById("doubtInp");
     const goBtn = document.getElementById("goBtn");
@@ -423,7 +614,7 @@
     function paintStats() {
       localStorage.setItem("neetpg_stats", JSON.stringify(stats));
       const acc = stats.solved ? Math.round((stats.correct / stats.solved) * 100) : 0;
-      document.getElementById("hdrSolved").textContent = String(stats.solved);
+      document.getElementById("hdrSolved").textContent = `${stats.solved} today`;
       document.getElementById("bSolved").textContent = String(stats.solved);
       document.getElementById("pSolved").textContent = String(stats.solved);
       document.getElementById("pAcc").textContent = `${acc}%`;
@@ -434,9 +625,14 @@
       GROUPS.forEach((g) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "chip" + (g === group ? " active" : "");
+        b.className = "pill tap" + (g === group ? " active" : "");
         b.textContent = g === "All" ? "All 19" : g;
-        b.onclick = () => { group = g; paintGroups(); paintSubjects(); };
+        b.onclick = () => {
+          haptic("light");
+          group = g;
+          paintGroups();
+          paintSubjects();
+        };
         groupBar.appendChild(b);
       });
     }
@@ -444,11 +640,12 @@
     function paintSubjects() {
       const prev = subjectSel.value;
       const rows = group === "All" ? SUBJECTS : SUBJECTS.filter(([, g]) => g === group);
-      subjectSel.innerHTML = rows.map(([n, g]) => `<option value="${esc(n)}">${esc(n)} (${g})</option>`).join("");
+      subjectSel.innerHTML = rows.map(([n]) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
       if (rows.some(([n]) => n === prev)) subjectSel.value = prev;
     }
 
     function switchPane(name) {
+      haptic("light");
       panePractice.style.display = name === "practice" ? "block" : "none";
       paneBoard.style.display = name === "board" ? "block" : "none";
       paneProfile.style.display = name === "profile" ? "block" : "none";
@@ -462,22 +659,34 @@
     dProfile.onclick = () => switchPane("profile");
 
     revBtn.onclick = () => {
+      haptic("light");
       revOn = !revOn;
       revBtn.classList.toggle("on", revOn);
-      revBtn.textContent = revOn ? "2-Day Rev: On" : "2-Day Rev: Off";
+      revBtn.textContent = revOn ? "On" : "Off";
     };
 
     mMcq.onclick = () => {
+      haptic("light");
       mode = "mcq";
-      mMcq.classList.add("active"); mDoubt.classList.remove("active");
-      topicInp.style.display = "block"; doubtInp.style.display = "none";
-      goBtn.textContent = "Generate Case"; errEl.textContent = ""; paneResult.innerHTML = "";
+      mMcq.classList.add("active");
+      mDoubt.classList.remove("active");
+      topicRow.style.display = "flex";
+      doubtRow.style.display = "none";
+      goBtn.textContent = "Generate Case";
+      errEl.textContent = "";
+      paneResult.innerHTML = "";
     };
+
     mDoubt.onclick = () => {
+      haptic("light");
       mode = "doubt";
-      mDoubt.classList.add("active"); mMcq.classList.remove("active");
-      topicInp.style.display = "none"; doubtInp.style.display = "block";
-      goBtn.textContent = "Explain Doubt"; errEl.textContent = ""; paneResult.innerHTML = "";
+      mDoubt.classList.add("active");
+      mMcq.classList.remove("active");
+      topicRow.style.display = "none";
+      doubtRow.style.display = "flex";
+      goBtn.textContent = "Explain Doubt";
+      errEl.textContent = "";
+      paneResult.innerHTML = "";
     };
 
     function renderMcq(d) {
@@ -486,9 +695,9 @@
       const letters = ["A", "B", "C", "D"];
       const opts = Array.isArray(d.options) ? d.options : [];
       paneResult.innerHTML = `
-        <article class="sheet">
+        <article class="card card-pad">
           <div class="eyebrow">${esc(subjectSel.value)}</div>
-          <p class="stem">${esc(d.vignette)}</p>
+          <p class="vignette">${esc(d.vignette)}</p>
           <div id="choices"></div>
           <div id="exp"></div>
         </article>
@@ -499,7 +708,7 @@
         const clean = String(raw || "").replace(/^[A-D][\).]\s*/i, "");
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "choice";
+        btn.className = "choice tap";
         btn.innerHTML = `<span class="badge">${l}</span><span>${esc(clean)}</span>`;
         btn.onclick = () => grade(l, btn);
         box.appendChild(btn);
@@ -514,7 +723,7 @@
       stats.solved += 1;
       if (ok) stats.correct += 1;
       paintStats();
-      tg?.HapticFeedback?.notificationOccurred(ok ? "success" : "warning");
+      try { tg?.HapticFeedback?.notificationOccurred?.(ok ? "success" : "warning"); } catch {}
 
       document.querySelectorAll(".choice").forEach((el, i) => {
         const l = ["A", "B", "C", "D"][i];
@@ -523,23 +732,28 @@
       });
 
       document.getElementById("exp").innerHTML = `
-        <div class="explanation">
+        <div class="notes">
           <div><strong>Answer: ${esc(mcqData.answer || right)}</strong></div>
           <p style="margin:6px 0;">${esc(mcqData.explanation)}</p>
-          <div style="color:var(--muted);">Distractors: ${esc(mcqData.distractors)}</div>
+          <div style="color:var(--text-secondary);">Distractors: ${esc(mcqData.distractors)}</div>
           <div class="pearl"><strong>Pearl:</strong> ${esc(mcqData.pearl)}</div>
+          <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
       `;
+      document.getElementById("nextBtn").onclick = () => {
+        haptic("light");
+        goBtn.click();
+      };
     }
 
     function renderDoubt(d) {
       paneResult.innerHTML = `
-        <article class="sheet">
+        <article class="card card-pad">
           <div class="eyebrow">${esc(subjectSel.value)} · Doubt</div>
-          <p class="stem">${esc(d.directAnswer)}</p>
-          <div class="explanation">
+          <p class="vignette">${esc(d.directAnswer)}</p>
+          <div class="notes">
             <p style="margin:0 0 6px;"><strong>Takeaway:</strong> ${esc(d.keyTakeaway)}</p>
-            <div style="color:var(--muted);">Trap: ${esc(d.commonTrap)}</div>
+            <div style="color:var(--text-secondary);">Trap: ${esc(d.commonTrap)}</div>
             <div class="pearl"><strong>Pearl:</strong> ${esc(d.pearl)}</div>
           </div>
         </article>
@@ -547,6 +761,7 @@
     }
 
     goBtn.onclick = async () => {
+      haptic("light");
       errEl.textContent = "";
       const prompt = mode === "mcq" ? topicInp.value.trim() : doubtInp.value.trim();
       if (mode === "doubt" && !prompt) {
@@ -554,7 +769,7 @@
         return;
       }
       goBtn.disabled = true;
-      goBtn.textContent = "Preparing…";
+      goBtn.textContent = "Loading…";
       try {
         const r = await fetch("/api/ask", {
           method: "POST",
