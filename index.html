@@ -2,39 +2,43 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Meowth · NEET PG</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --bg: #f6f5f2;
-      --surface: #ffffff;
-      --surface-2: #efede7;
-      --ink: #17181a;
-      --muted: #666a73;
-      --line: rgba(23, 24, 26, 0.1);
-      --accent: #0f6e64;
-      --accent-soft: rgba(15, 110, 100, 0.1);
+      --bg: #f4f1ea;
+      --paper: #fcfbf8;
+      --ink: #18181b;
+      --muted: #686870;
+      --hair: rgba(24, 24, 27, 0.12);
+      --accent: #0f5c54;
+      --accent-ink: #f4faf9;
+      --accent-tint: rgba(15, 92, 84, 0.09);
       --ok: #15803d;
-      --ok-bg: rgba(21, 128, 61, 0.09);
+      --ok-tint: rgba(21, 128, 61, 0.11);
       --bad: #b91c1c;
-      --bad-bg: rgba(185, 28, 28, 0.09);
+      --bad-tint: rgba(185, 28, 28, 0.11);
+      --tg-bot-inset: max(
+        var(--tg-safe-area-inset-bottom, 0px),
+        var(--tg-content-safe-area-inset-bottom, 0px)
+      );
     }
 
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #111215;
-        --surface: #181a1f;
-        --surface-2: #21242b;
-        --ink: #f2f3f5;
-        --muted: #9aa0ab;
-        --line: rgba(242, 243, 245, 0.11);
-        --accent: #2dd4bf;
-        --accent-soft: rgba(45, 212, 191, 0.12);
+        --bg: #0f1114;
+        --paper: #16191e;
+        --ink: #f3f4f6;
+        --muted: #9ca3af;
+        --hair: rgba(243, 244, 246, 0.12);
+        --accent: #34d399;
+        --accent-ink: #062018;
+        --accent-tint: rgba(52, 211, 153, 0.12);
         --ok: #4ade80;
-        --ok-bg: rgba(74, 222, 128, 0.12);
+        --ok-tint: rgba(74, 222, 128, 0.13);
         --bad: #f87171;
-        --bad-bg: rgba(248, 113, 113, 0.12);
+        --bad-tint: rgba(248, 113, 113, 0.13);
       }
     }
 
@@ -42,550 +46,541 @@
 
     body {
       margin: 0;
-      padding: 18px 16px 86px;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      padding: 16px 16px calc(116px + var(--tg-bot-inset));
       background: var(--bg);
       color: var(--ink);
-      line-height: 1.5;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
 
-    .wrap { max-width: 600px; margin: 0 auto; }
+    .shell { max-width: 580px; margin: 0 auto; }
 
-    .header {
+    .masthead {
       display: flex;
-      align-items: baseline;
       justify-content: space-between;
-      margin-bottom: 16px;
-    }
-    .brand { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; }
-    .meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-
-    .seg {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      background: var(--surface-2);
-      padding: 3px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
+      align-items: flex-end;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--hair);
       margin-bottom: 14px;
     }
-    .seg button {
-      border: none;
-      background: transparent;
+    .masthead h1 {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 24px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .masthead .sub {
+      font-size: 12px;
       color: var(--muted);
-      padding: 8px 10px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 550;
-      cursor: pointer;
+      margin-top: 3px;
     }
-    .seg button.active {
-      background: var(--surface);
-      color: var(--ink);
-      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    .counter {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }
+    .counter strong { display: block; font-size: 18px; font-weight: 650; line-height: 1.1; }
+    .counter span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 
-    .filters {
+    .toolbar {
       display: flex;
       gap: 6px;
       overflow-x: auto;
-      padding-bottom: 4px;
-      margin-bottom: 8px;
       scrollbar-width: none;
+      margin-bottom: 10px;
     }
-    .filters::-webkit-scrollbar { display: none; }
+    .toolbar::-webkit-scrollbar { display: none; }
 
-    .pill {
+    .chip {
       flex: 0 0 auto;
-      border: 1px solid var(--line);
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--hair);
       background: transparent;
       color: var(--muted);
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 12px;
+      font-size: 12.5px;
       cursor: pointer;
     }
-    .pill.active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      color: var(--ink);
+    .chip.active {
+      background: var(--ink);
+      color: var(--bg);
+      border-color: var(--ink);
       font-weight: 550;
     }
 
-    select, input[type="text"], textarea {
-      width: 100%;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      color: var(--ink);
-      border-radius: 11px;
-      padding: 11px 12px;
-      font-size: 14px;
-      font-family: inherit;
+    .controls-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 0.7fr;
+      gap: 8px;
       margin-bottom: 10px;
+    }
+
+    select, input, textarea {
+      width: 100%;
+      border: 1px solid var(--hair);
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      font-family: inherit;
       outline: none;
     }
-    select:focus, input[type="text"]:focus, textarea:focus {
+    select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+
+    .rev-btn {
+      border: 1px solid var(--hair);
+      background: var(--paper);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 12.5px;
+      font-weight: 550;
+      cursor: pointer;
+    }
+    .rev-btn.on {
       border-color: var(--accent);
+      background: var(--accent-tint);
+      color: var(--ink);
     }
 
-    .toggle-row {
+    .mode-row {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 12px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      border-radius: 11px;
+      gap: 14px;
       margin-bottom: 10px;
-      font-size: 13.5px;
+      font-size: 13px;
     }
-    .toggle-row small { display: block; color: var(--muted); font-size: 11.5px; }
+    .mode-link {
+      border: none;
+      background: none;
+      padding: 0 0 3px;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .mode-link.active {
+      color: var(--ink);
+      font-weight: 600;
+      border-bottom-color: var(--accent);
+    }
 
-    .cta {
+    .go-btn {
       width: 100%;
       border: none;
       border-radius: 11px;
-      padding: 12px 14px;
-      font-size: 14.5px;
-      font-weight: 600;
+      padding: 13px;
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-ink);
+      font-size: 14.5px;
+      font-weight: 650;
       cursor: pointer;
+      margin-top: 2px;
     }
-    @media (prefers-color-scheme: dark) {
-      .cta { color: #091312; }
-    }
-    .cta:disabled { opacity: 0.55; cursor: default; }
+    .go-btn:disabled { opacity: 0.55; }
 
-    .card {
-      margin-top: 14px;
-      padding: 16px;
+    .sheet {
+      margin-top: 16px;
+      padding: 18px 16px;
       border-radius: 14px;
-      background: var(--surface);
-      border: 1px solid var(--line);
+      background: var(--paper);
+      border: 1px solid var(--hair);
     }
-    .card-kicker {
-      font-size: 11.5px;
+    .eyebrow {
+      font-size: 11px;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       color: var(--muted);
       margin-bottom: 8px;
     }
-    .vignette { font-size: 15px; line-height: 1.58; margin: 0 0 12px; }
+    .stem {
+      margin: 0 0 14px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 17px;
+      line-height: 1.55;
+    }
 
-    .opt {
+    .choice {
       width: 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
       text-align: left;
       padding: 11px 12px;
-      margin-top: 7px;
+      margin-top: 8px;
       border-radius: 10px;
-      border: 1px solid var(--line);
+      border: 1px solid var(--hair);
       background: transparent;
       color: var(--ink);
-      font-size: 14px;
+      font-size: 13.5px;
+      line-height: 1.4;
       cursor: pointer;
     }
-    .opt.correct { border-color: var(--ok); background: var(--ok-bg); }
-    .opt.wrong { border-color: var(--bad); background: var(--bad-bg); }
+    .badge {
+      flex: 0 0 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--bg);
+      border: 1px solid var(--hair);
+    }
+    .choice.correct { border-color: var(--ok); background: var(--ok-tint); }
+    .choice.wrong { border-color: var(--bad); background: var(--bad-tint); }
 
-    .notes {
+    .explanation {
       margin-top: 14px;
       padding-top: 12px;
-      border-top: 1px solid var(--line);
+      border-top: 1px solid var(--hair);
       font-size: 13.5px;
     }
-    .notes p { margin: 6px 0; color: var(--ink); }
-    .notes .label { color: var(--muted); font-weight: 550; }
     .pearl {
       margin-top: 10px;
       padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      background: var(--accent-tint);
+      border-radius: 0 8px 8px 0;
       font-size: 13px;
     }
 
     .err { color: var(--bad); font-size: 13px; margin-top: 10px; }
-    .foot-note {
-      margin-top: 18px;
-      font-size: 11.5px;
-      color: var(--muted);
-      text-align: center;
-    }
+    .disclaimer { margin-top: 16px; font-size: 11px; color: var(--muted); text-align: center; }
 
-    .stat-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-    .stat {
-      padding: 14px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-    }
-    .stat .num { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
-    .stat .lbl { font-size: 12px; color: var(--muted); }
-
-    .nav {
+    /* Floating, high-visibility bottom dock */
+    .dock-wrap {
       position: fixed;
-      left: 0; right: 0; bottom: 0;
+      left: 14px;
+      right: 14px;
+      bottom: calc(14px + var(--tg-bot-inset));
+      z-index: 40;
+      pointer-events: none;
+    }
+    .dock {
+      max-width: 520px;
+      margin: 0 auto;
+      pointer-events: auto;
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      background: var(--surface);
-      border-top: 1px solid var(--line);
-      padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+      gap: 4px;
+      padding: 5px;
+      border-radius: 16px;
+      background: var(--paper);
+      border: 1px solid var(--hair);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
     }
-    .nav button {
+    .dock button {
       border: none;
       background: transparent;
       color: var(--muted);
-      padding: 7px 4px;
-      font-size: 12px;
-      font-weight: 550;
+      padding: 9px 6px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
       cursor: pointer;
     }
-    .nav button.active { color: var(--accent); }
+    .dock button.active {
+      background: var(--accent-tint);
+      color: var(--accent);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .metric {
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid var(--hair);
+      background: var(--paper);
+    }
+    .metric strong { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+    .metric span { font-size: 12px; color: var(--muted); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="header">
-      <div class="brand">NEET PG Studio</div>
-      <div class="meta" id="todayCount">0 solved today</div>
-    </div>
+  <div class="shell">
+    <header class="masthead">
+      <div>
+        <h1>Clinical Desk</h1>
+        <div class="sub" id="deskSub">NEET PG · 19 subjects</div>
+      </div>
+      <div class="counter">
+        <strong id="hdrSolved">0</strong>
+        <span>Today</span>
+      </div>
+    </header>
 
-    <!-- PRACTICE TAB -->
-    <div id="viewPractice">
-      <div class="seg">
-        <button id="modeMcq" class="active" type="button">Case MCQ</button>
-        <button id="modeDoubt" type="button">Doubt</button>
+    <section id="panePractice">
+      <div class="mode-row">
+        <button id="mMcq" class="mode-link active" type="button">Case MCQ</button>
+        <button id="mDoubt" class="mode-link" type="button">Doubt Desk</button>
       </div>
 
-      <div class="filters" id="groupFilters"></div>
-      <select id="subjectSelect" aria-label="NEET PG Subject"></select>
+      <div class="toolbar" id="groupBar"></div>
 
-      <label class="toggle-row" for="revToggle">
-        <span>
-          <strong>2-Day Revision</strong>
-          <small>Trimmed vignettes & exam traps</small>
-        </span>
-        <input id="revToggle" type="checkbox" />
-      </label>
+      <div class="controls-grid">
+        <select id="subjectSel" aria-label="Subject"></select>
+        <button id="revBtn" class="rev-btn" type="button">2-Day Rev: Off</button>
+      </div>
 
-      <input id="topicInput" type="text" placeholder="Topic filter (optional, e.g., DKA, nephrotic)" />
-      <textarea id="doubtInput" rows="3" placeholder="Paste an MCQ or concept doubt..." style="display:none;"></textarea>
+      <input id="topicInp" type="text" placeholder="Topic (optional, e.g., DKA, ectopic, Horner)" />
+      <textarea id="doubtInp" rows="3" placeholder="Paste MCQ or doubt..." style="display:none;"></textarea>
 
-      <button id="runBtn" class="cta" type="button">New Case</button>
-      <div id="errBox" class="err"></div>
-      <div id="resultBox"></div>
-    </div>
+      <button id="goBtn" class="go-btn" type="button">Generate Case</button>
+      <div id="err" class="err"></div>
+      <div id="paneResult"></div>
+    </section>
 
-    <!-- LEADERBOARD TAB -->
-    <div id="viewBoard" style="display:none;">
-      <div class="card">
-        <div class="card-kicker">Daily Leaderboard · IST</div>
-        <p class="vignette" style="font-size:14px;">
-          Ranked by verified first-attempt MCQs solved today. Live accounts and anti-cheat sync are queued next.
+    <section id="paneBoard" style="display:none;">
+      <div class="sheet">
+        <div class="eyebrow">Daily Board · IST</div>
+        <p class="stem" style="font-size:15px;">
+          Verified first-attempt MCQs determine daily rank. Database &amp; Telegram HMAC sync are next.
         </p>
-        <div class="stat-grid" style="margin-top:12px;">
-          <div class="stat">
-            <div class="num" id="boardSolved">0</div>
-            <div class="lbl">Your solved today</div>
-          </div>
-          <div class="stat">
-            <div class="num">—</div>
-            <div class="lbl">Global rank (DB next)</div>
-          </div>
+        <div class="metrics">
+          <div class="metric"><strong id="bSolved">0</strong><span>Solved today</span></div>
+          <div class="metric"><strong>—</strong><span>Global rank</span></div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- PROFILE TAB -->
-    <div id="viewProfile" style="display:none;">
-      <div class="card">
-        <div class="card-kicker">Account</div>
-        <div id="profileName" style="font-size:17px;font-weight:600;">Candidate</div>
-        <div class="meta" id="profileSub" style="margin-top:4px;">Telegram Mini App</div>
+    <section id="paneProfile" style="display:none;">
+      <div class="sheet">
+        <div class="eyebrow">Candidate</div>
+        <div id="pName" style="font-size:18px;font-weight:650;">Candidate</div>
+        <div id="pHandle" style="font-size:12.5px;color:var(--muted);margin-top:2px;">Telegram Mini App</div>
       </div>
-      <div class="stat-grid" style="margin-top:10px;">
-        <div class="stat">
-          <div class="num" id="profSolved">0</div>
-          <div class="lbl">Answered (this device)</div>
-        </div>
-        <div class="stat">
-          <div class="num" id="profCorrect">0</div>
-          <div class="lbl">Correct (this device)</div>
-        </div>
+      <div class="metrics">
+        <div class="metric"><strong id="pSolved">0</strong><span>Answered</span></div>
+        <div class="metric"><strong id="pAcc">0%</strong><span>Accuracy</span></div>
       </div>
-    </div>
+    </section>
 
-    <div class="foot-note">
-      Exam-prep aid only · Not clinical advice or verified official recall.
-    </div>
+    <div class="disclaimer">Exam-prep study aid only · Not clinical advice or official recall.</div>
   </div>
 
-  <nav class="nav">
-    <button id="navPractice" class="active" type="button">Practice</button>
-    <button id="navBoard" type="button">Leaderboard</button>
-    <button id="navProfile" type="button">Profile</button>
-  </nav>
+  <div class="dock-wrap">
+    <nav class="dock" aria-label="Sections">
+      <button id="dPractice" class="active" type="button">Practice</button>
+      <button id="dBoard" type="button">Leaderboard</button>
+      <button id="dProfile" type="button">Profile</button>
+    </nav>
+  </div>
 
   <script>
     const tg = window.Telegram?.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
+      if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
     }
 
     const SUBJECTS = [
-      { name: "Anatomy", group: "Pre" },
-      { name: "Physiology", group: "Pre" },
-      { name: "Biochemistry", group: "Pre" },
-      { name: "Pathology", group: "Para" },
-      { name: "Pharmacology", group: "Para" },
-      { name: "Microbiology", group: "Para" },
-      { name: "Forensic Medicine", group: "Para" },
-      { name: "Community Medicine (PSM)", group: "Para" },
-      { name: "ENT", group: "Clinical" },
-      { name: "Ophthalmology", group: "Clinical" },
-      { name: "General Medicine", group: "Clinical" },
-      { name: "General Surgery", group: "Clinical" },
-      { name: "OBG", group: "Clinical" },
-      { name: "Pediatrics", group: "Clinical" },
-      { name: "Orthopedics", group: "Clinical" },
-      { name: "Psychiatry", group: "Clinical" },
-      { name: "Dermatology", group: "Clinical" },
-      { name: "Anesthesia", group: "Clinical" },
-      { name: "Radiology", group: "Clinical" },
+      ["Anatomy", "Pre"], ["Physiology", "Pre"], ["Biochemistry", "Pre"],
+      ["Pathology", "Para"], ["Pharmacology", "Para"], ["Microbiology", "Para"],
+      ["Forensic Medicine", "Para"], ["Community Medicine (PSM)", "Para"],
+      ["ENT", "Clinical"], ["Ophthalmology", "Clinical"], ["General Medicine", "Clinical"],
+      ["General Surgery", "Clinical"], ["OBG", "Clinical"], ["Pediatrics", "Clinical"],
+      ["Orthopedics", "Clinical"], ["Psychiatry", "Clinical"], ["Dermatology", "Clinical"],
+      ["Anesthesia", "Clinical"], ["Radiology", "Clinical"],
     ];
 
     const GROUPS = ["All", "Pre", "Para", "Clinical"];
+    const istDay = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
-    const todayKey = () => {
-      const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
-      return ist.toISOString().slice(0, 10);
-    };
-
-    const loadStats = () => {
+    let stats = (() => {
       try {
-        const raw = JSON.parse(localStorage.getItem("neetpg_stats") || "{}");
-        if (raw.day !== todayKey()) return { day: todayKey(), solved: 0, correct: 0 };
-        return { day: raw.day, solved: raw.solved || 0, correct: raw.correct || 0 };
-      } catch {
-        return { day: todayKey(), solved: 0, correct: 0 };
-      }
-    };
+        const d = JSON.parse(localStorage.getItem("neetpg_stats") || "{}");
+        return d.day === istDay()
+          ? { day: d.day, solved: d.solved || 0, correct: d.correct || 0 }
+          : { day: istDay(), solved: 0, correct: 0 };
+      } catch { return { day: istDay(), solved: 0, correct: 0 }; }
+    })();
 
-    let stats = loadStats();
-    let activeGroup = "All";
+    let group = "All";
+    let revOn = false;
     let mode = "mcq";
-    let currentMcq = null;
-    let locked = false;
+    let mcqData = null;
+    let answered = false;
 
-    const groupFilters = document.getElementById("groupFilters");
-    const subjectSelect = document.getElementById("subjectSelect");
-    const modeMcq = document.getElementById("modeMcq");
-    const modeDoubt = document.getElementById("modeDoubt");
-    const revToggle = document.getElementById("revToggle");
-    const topicInput = document.getElementById("topicInput");
-    const doubtInput = document.getElementById("doubtInput");
-    const runBtn = document.getElementById("runBtn");
-    const errBox = document.getElementById("errBox");
-    const resultBox = document.getElementById("resultBox");
+    const groupBar = document.getElementById("groupBar");
+    const subjectSel = document.getElementById("subjectSel");
+    const revBtn = document.getElementById("revBtn");
+    const topicInp = document.getElementById("topicInp");
+    const doubtInp = document.getElementById("doubtInp");
+    const goBtn = document.getElementById("goBtn");
+    const errEl = document.getElementById("err");
+    const paneResult = document.getElementById("paneResult");
 
-    function syncStatsUI() {
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+
+    function paintStats() {
       localStorage.setItem("neetpg_stats", JSON.stringify(stats));
-      document.getElementById("todayCount").textContent = `${stats.solved} solved today`;
-      document.getElementById("boardSolved").textContent = String(stats.solved);
-      document.getElementById("profSolved").textContent = String(stats.solved);
-      document.getElementById("profCorrect").textContent = String(stats.correct);
+      const acc = stats.solved ? Math.round((stats.correct / stats.solved) * 100) : 0;
+      document.getElementById("hdrSolved").textContent = String(stats.solved);
+      document.getElementById("bSolved").textContent = String(stats.solved);
+      document.getElementById("pSolved").textContent = String(stats.solved);
+      document.getElementById("pAcc").textContent = `${acc}%`;
     }
 
-    function renderGroups() {
-      groupFilters.innerHTML = "";
+    function paintGroups() {
+      groupBar.innerHTML = "";
       GROUPS.forEach((g) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "pill" + (g === activeGroup ? " active" : "");
+        b.className = "chip" + (g === group ? " active" : "");
         b.textContent = g === "All" ? "All 19" : g;
-        b.onclick = () => {
-          activeGroup = g;
-          renderGroups();
-          renderSubjects();
-        };
-        groupFilters.appendChild(b);
+        b.onclick = () => { group = g; paintGroups(); paintSubjects(); };
+        groupBar.appendChild(b);
       });
     }
 
-    function renderSubjects() {
-      const prev = subjectSelect.value;
-      const list = activeGroup === "All"
-        ? SUBJECTS
-        : SUBJECTS.filter((s) => s.group === activeGroup);
-
-      subjectSelect.innerHTML = "";
-      list.forEach((s) => {
-        const opt = document.createElement("option");
-        opt.value = s.name;
-        opt.textContent = `${s.name} · ${s.group}`;
-        subjectSelect.appendChild(opt);
-      });
-      if (list.some((s) => s.name === prev)) subjectSelect.value = prev;
+    function paintSubjects() {
+      const prev = subjectSel.value;
+      const rows = group === "All" ? SUBJECTS : SUBJECTS.filter(([, g]) => g === group);
+      subjectSel.innerHTML = rows.map(([n, g]) => `<option value="${esc(n)}">${esc(n)} (${g})</option>`).join("");
+      if (rows.some(([n]) => n === prev)) subjectSel.value = prev;
     }
 
-    function setTab(tab) {
-      document.getElementById("viewPractice").style.display = tab === "practice" ? "block" : "none";
-      document.getElementById("viewBoard").style.display = tab === "board" ? "block" : "none";
-      document.getElementById("viewProfile").style.display = tab === "profile" ? "block" : "none";
-      document.getElementById("navPractice").classList.toggle("active", tab === "practice");
-      document.getElementById("navBoard").classList.toggle("active", tab === "board");
-      document.getElementById("navProfile").classList.toggle("active", tab === "profile");
+    function switchPane(name) {
+      panePractice.style.display = name === "practice" ? "block" : "none";
+      paneBoard.style.display = name === "board" ? "block" : "none";
+      paneProfile.style.display = name === "profile" ? "block" : "none";
+      dPractice.classList.toggle("active", name === "practice");
+      dBoard.classList.toggle("active", name === "board");
+      dProfile.classList.toggle("active", name === "profile");
     }
 
-    document.getElementById("navPractice").onclick = () => setTab("practice");
-    document.getElementById("navBoard").onclick = () => setTab("board");
-    document.getElementById("navProfile").onclick = () => setTab("profile");
+    dPractice.onclick = () => switchPane("practice");
+    dBoard.onclick = () => switchPane("board");
+    dProfile.onclick = () => switchPane("profile");
 
-    modeMcq.onclick = () => {
+    revBtn.onclick = () => {
+      revOn = !revOn;
+      revBtn.classList.toggle("on", revOn);
+      revBtn.textContent = revOn ? "2-Day Rev: On" : "2-Day Rev: Off";
+    };
+
+    mMcq.onclick = () => {
       mode = "mcq";
-      modeMcq.classList.add("active");
-      modeDoubt.classList.remove("active");
-      topicInput.style.display = "block";
-      doubtInput.style.display = "none";
-      runBtn.textContent = "New Case";
-      errBox.textContent = "";
-      resultBox.innerHTML = "";
+      mMcq.classList.add("active"); mDoubt.classList.remove("active");
+      topicInp.style.display = "block"; doubtInp.style.display = "none";
+      goBtn.textContent = "Generate Case"; errEl.textContent = ""; paneResult.innerHTML = "";
     };
-
-    modeDoubt.onclick = () => {
+    mDoubt.onclick = () => {
       mode = "doubt";
-      modeDoubt.classList.add("active");
-      modeMcq.classList.remove("active");
-      topicInput.style.display = "none";
-      doubtInput.style.display = "block";
-      runBtn.textContent = "Explain Doubt";
-      errBox.textContent = "";
-      resultBox.innerHTML = "";
+      mDoubt.classList.add("active"); mMcq.classList.remove("active");
+      topicInp.style.display = "none"; doubtInp.style.display = "block";
+      goBtn.textContent = "Explain Doubt"; errEl.textContent = ""; paneResult.innerHTML = "";
     };
-
-    const esc = (s) =>
-      String(s || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-
-    const ansLetter = (a = "") => (a.trim().toUpperCase().match(/^[A-D]/) || [""])[0];
 
     function renderMcq(d) {
-      currentMcq = d;
-      locked = false;
+      mcqData = d;
+      answered = false;
+      const letters = ["A", "B", "C", "D"];
       const opts = Array.isArray(d.options) ? d.options : [];
-      resultBox.innerHTML = `
-        <div class="card">
-          <div class="card-kicker">${esc(subjectSelect.value)}</div>
-          <p class="vignette">${esc(d.vignette)}</p>
-          <div id="optList"></div>
-          <div id="notesBox"></div>
-        </div>
+      paneResult.innerHTML = `
+        <article class="sheet">
+          <div class="eyebrow">${esc(subjectSel.value)}</div>
+          <p class="stem">${esc(d.vignette)}</p>
+          <div id="choices"></div>
+          <div id="exp"></div>
+        </article>
       `;
-      const list = document.getElementById("optList");
-      opts.forEach((txt, i) => {
-        const letter = ["A", "B", "C", "D"][i] || "";
+      const box = document.getElementById("choices");
+      opts.forEach((raw, i) => {
+        const l = letters[i] || "";
+        const clean = String(raw || "").replace(/^[A-D][\).]\s*/i, "");
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "opt";
-        btn.textContent = /^[A-D][\).]\s*/i.test(txt) ? txt : `${letter}) ${txt}`;
-        btn.onclick = () => choose(letter, btn);
-        list.appendChild(btn);
+        btn.className = "choice";
+        btn.innerHTML = `<span class="badge">${l}</span><span>${esc(clean)}</span>`;
+        btn.onclick = () => grade(l, btn);
+        box.appendChild(btn);
       });
     }
 
-    function choose(letter, el) {
-      if (locked || !currentMcq) return;
-      locked = true;
-      const right = ansLetter(currentMcq.answer);
-      const isRight = letter === right;
-
+    function grade(chosen, btn) {
+      if (answered || !mcqData) return;
+      answered = true;
+      const right = (String(mcqData.answer || "").trim().toUpperCase().match(/^[A-D]/) || [""])[0];
+      const ok = chosen === right;
       stats.solved += 1;
-      if (isRight) stats.correct += 1;
-      syncStatsUI();
-      tg?.HapticFeedback?.notificationOccurred(isRight ? "success" : "warning");
+      if (ok) stats.correct += 1;
+      paintStats();
+      tg?.HapticFeedback?.notificationOccurred(ok ? "success" : "warning");
 
-      document.querySelectorAll(".opt").forEach((b, i) => {
+      document.querySelectorAll(".choice").forEach((el, i) => {
         const l = ["A", "B", "C", "D"][i];
-        if (l === right) b.classList.add("correct");
-        else if (b === el) b.classList.add("wrong");
+        if (l === right) el.classList.add("correct");
+        else if (el === btn) el.classList.add("wrong");
       });
 
-      document.getElementById("notesBox").innerHTML = `
-        <div class="notes">
-          <p><span class="label">Answer:</span> ${esc(currentMcq.answer || right)}</p>
-          <p>${esc(currentMcq.explanation)}</p>
-          <p><span class="label">Distractors:</span> ${esc(currentMcq.distractors)}</p>
-          <div class="pearl"><strong>Pearl:</strong> ${esc(currentMcq.pearl)}</div>
+      document.getElementById("exp").innerHTML = `
+        <div class="explanation">
+          <div><strong>Answer: ${esc(mcqData.answer || right)}</strong></div>
+          <p style="margin:6px 0;">${esc(mcqData.explanation)}</p>
+          <div style="color:var(--muted);">Distractors: ${esc(mcqData.distractors)}</div>
+          <div class="pearl"><strong>Pearl:</strong> ${esc(mcqData.pearl)}</div>
         </div>
       `;
     }
 
     function renderDoubt(d) {
-      resultBox.innerHTML = `
-        <div class="card">
-          <div class="card-kicker">${esc(subjectSelect.value)} · Doubt</div>
-          <p class="vignette">${esc(d.directAnswer)}</p>
-          <div class="notes">
-            <p><span class="label">Key takeaway:</span> ${esc(d.keyTakeaway)}</p>
-            <p><span class="label">Exam trap:</span> ${esc(d.commonTrap)}</p>
+      paneResult.innerHTML = `
+        <article class="sheet">
+          <div class="eyebrow">${esc(subjectSel.value)} · Doubt</div>
+          <p class="stem">${esc(d.directAnswer)}</p>
+          <div class="explanation">
+            <p style="margin:0 0 6px;"><strong>Takeaway:</strong> ${esc(d.keyTakeaway)}</p>
+            <div style="color:var(--muted);">Trap: ${esc(d.commonTrap)}</div>
             <div class="pearl"><strong>Pearl:</strong> ${esc(d.pearl)}</div>
           </div>
-        </div>
+        </article>
       `;
     }
 
-    runBtn.onclick = async () => {
-      errBox.textContent = "";
-      const prompt = mode === "mcq" ? topicInput.value.trim() : doubtInput.value.trim();
+    goBtn.onclick = async () => {
+      errEl.textContent = "";
+      const prompt = mode === "mcq" ? topicInp.value.trim() : doubtInp.value.trim();
       if (mode === "doubt" && !prompt) {
-        errBox.textContent = "Enter a doubt or paste an MCQ first.";
+        errEl.textContent = "Enter a doubt or paste an MCQ first.";
         return;
       }
-
-      runBtn.disabled = true;
-      runBtn.textContent = "Loading…";
+      goBtn.disabled = true;
+      goBtn.textContent = "Preparing…";
       try {
-        const res = await fetch("/api/ask", {
+        const r = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode,
-            subject: subjectSelect.value,
-            revisionMode: revToggle.checked,
-            prompt,
-          }),
+          body: JSON.stringify({ mode, subject: subjectSel.value, revisionMode: revOn, prompt }),
         });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Request failed");
-        if (json.mode === "doubt") renderDoubt(json.data);
-        else renderMcq(json.data);
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || "Request failed");
+        j.mode === "doubt" ? renderDoubt(j.data) : renderMcq(j.data);
       } catch (e) {
-        errBox.textContent = e.message || "Could not load.";
+        errEl.textContent = e.message || "Could not load.";
       } finally {
-        runBtn.disabled = false;
-        runBtn.textContent = mode === "mcq" ? "New Case" : "Explain Doubt";
+        goBtn.disabled = false;
+        goBtn.textContent = mode === "mcq" ? "Generate Case" : "Explain Doubt";
       }
     };
 
-    const user = tg?.initDataUnsafe?.user;
-    if (user) {
-      const full = [user.first_name, user.last_name].filter(Boolean).join(" ") || "Candidate";
-      document.getElementById("profileName").textContent = full;
-      document.getElementById("profileSub").textContent = user.username ? `@${user.username}` : `ID ${user.id}`;
+    const u = tg?.initDataUnsafe?.user;
+    if (u) {
+      pName.textContent = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Candidate";
+      pHandle.textContent = u.username ? `@${u.username}` : `ID ${u.id}`;
     }
 
-    renderGroups();
-    renderSubjects();
-    syncStatsUI();
+    paintGroups();
+    paintSubjects();
+    paintStats();
   </script>
 </body>
 </html>
