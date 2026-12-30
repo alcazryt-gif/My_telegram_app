@@ -1,0 +1,103 @@
+// ============================================================
+// Daily deficit-based bank refill. Scheduled by vercel.json at
+// 18:00 UTC = 23:30 IST, topping subjects up before the IST day flips.
+// Vercel Cron automatically sends `Authorization: Bearer $CRON_SECRET`.
+//
+// Manual usage (initial seeding / testing), all secret-protected:
+//   curl -H "Authorization: Bearer $CRON_SECRET" \
+//        "https://<app>.vercel.app/api/cron/refill?dry=1"          -> report deficits only
+//   curl -H "Authorization: Bearer $CRON_SECRET" \
+//        "https://<app>.vercel.app/api/cron/refill?subject=Anatomy" -> fill one subject now
+//   Repeat per subject to seed the bank on day one; the cron then
+//   maintains it. Each run works within a ~48s budget (maxDuration 60)
+//   and reports remainingDeficit so the next run continues.
+// ============================================================
+const sb = require('../_supabase');
+const { generateBatch, normVignette, SUBJECTS } = require('../_gemini');
+
+const DEFAULT_TARGET = Number(process.env.REFILL_TARGET || 30); // questions per subject
+const BATCH = 5;
+const BUDGET_MS = 48000;
+const MIN_WINDOW_MS = 12000; // don't start a Gemini call with less than this left
+
+module.exports = async (req, res) => {
+  try {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) return res.status(503).json({ error: 'CRON_SECRET not configured' });
+    const url = new URL(req.url, 'http://local');
+    const auth = req.headers.authorization || '';
+    const ok = auth === `Bearer ${secret}` || req.headers['x-cron-secret'] === secret || url.searchParams.get('secret') === secret;
+    if (!ok) return res.status(401).json({ error: 'Unauthorized' });
+    if (!sb.configured()) return res.status(503).json({ error: 'Supabase not configured' });
+
+    const t0 = Date.now();
+    const only = url.searchParams.get('subject');
+    const dry = url.searchParams.get('dry') === '1';
+    const target = Math.min(100, Math.max(1, Number(url.searchParams.get('target')) || DEFAULT_TARGET));
+
+    let names = SUBJECTS.map((s) => s.name);
+    if (only) {
+      if (!names.includes(only)) return res.status(400).json({ error: 'Unknown subject', allowed: names });
+      names = [only];
+    }
+
+    const counts = await Promise.all(names.map((n) => sb.count('questions', `subject=eq.${encodeURIComponent(n)}`)));
+    const plan = names
+      .map((n, i) => ({ subject: n, before: counts[i], added: 0, target }))
+      .filter((p) => p.before < target)
+      .sort((a, b) => a.before - b.before); // largest deficit first
+
+    if (dry) {
+      return res.json({
+        ok: true, dry: true, target, durationMs: Date.now() - t0,
+        deficits: plan.map((p) => ({ subject: p.subject, stock: p.before, deficit: target - p.before })),
+        remainingDeficit: plan.reduce((s, p) => s + (target - p.before), 0)
+      });
+    }
+
+    for (const p of plan) {
+      while (p.before + p.added < target && Date.now() - t0 < BUDGET_MS - MIN_WINDOW_MS) {
+        const need = target - p.before - p.added;
+        const n = Math.min(BATCH, need);
+
+        const recent = await sb.select('questions',
+          `subject=eq.${encodeURIComponent(p.subject)}&select=topic,vignette&order=created_at.desc&limit=40`);
+        const rows = recent.ok && Array.isArray(recent.data) ? recent.data : [];
+        const avoid = [...new Set(rows.map((r) => r.topic).filter(Boolean))].slice(0, 12);
+        const existing = new Set(rows.map((r) => normVignette(r.vignette)));
+
+        let items = [];
+        try { items = await generateBatch({ subject: p.subject, count: n, avoid }); }
+        catch (e) { p.error = String(e.message || e); break; }
+
+        const seen = new Set();
+        const fresh = [];
+        for (const it of items) {
+          const h = normVignette(it.vignette);
+          if (!h || existing.has(h) || seen.has(h)) continue;
+          seen.add(h);
+          fresh.push({ ...it, source: 'cron' });
+        }
+        if (!fresh.length) { p.skipped = true; break; } // model kept repeating; move on
+
+        const ins = await sb.insert('questions', fresh);
+        if (!ins.ok) { p.error = ins.error; break; }
+        p.added += fresh.length;
+      }
+      if (Date.now() - t0 >= BUDGET_MS - MIN_WINDOW_MS) break;
+    }
+
+    const remainingDeficit = plan.reduce((s, p) => s + Math.max(0, target - p.before - p.added), 0);
+    return res.json({
+      ok: true, ranAt: new Date().toISOString(), durationMs: Date.now() - t0, target,
+      results: plan.map((p) => ({
+        subject: p.subject, before: p.before, added: p.added, after: p.before + p.added,
+        ...(p.skipped ? { skipped: 'no fresh items' } : {}), ...(p.error ? { error: p.error } : {})
+      })),
+      remainingDeficit
+    });
+  } catch (e) {
+    console.error('refill', e);
+    return res.status(500).json({ error: 'Refill failed', detail: String(e.message || e) });
+  }
+};
