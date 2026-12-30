@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Gemini Mini App</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    body {
+      font-family: sans-serif;
+      padding: 16px;
+      background-color: var(--tg-theme-bg-color, #ffffff);
+      color: var(--tg-theme-text-color, #000000);
+    }
+    textarea {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 10px;
+      box-sizing: border-box;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+    }
+    button {
+      width: 100%;
+      padding: 12px;
+      background-color: var(--tg-theme-button-color, #2481cc);
+      color: var(--tg-theme-button-text-color, #ffffff);
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    #reply {
+      margin-top: 16px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h2 id="greeting">Hello!</h2>
+  <textarea id="prompt" rows="3" placeholder="Ask Gemini anything..."></textarea>
+  <button id="sendBtn">Ask Gemini</button>
+  <div id="reply"></div>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    const user = tg.initDataUnsafe?.user;
+    if (user) {
+      document.getElementById("greeting").textContent = `Hello, ${user.first_name}!`;
+    }
+
+    document.getElementById("sendBtn").addEventListener("click", async () => {
+      const prompt = document.getElementById("prompt").value.trim();
+      const replyDiv = document.getElementById("reply");
+      if (!prompt) return;
+
+      replyDiv.textContent = "Thinking...";
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt })
+        });
+        const data = await res.json();
+        replyDiv.textContent = data.answer || "No response.";
+      } catch (err) {
+        replyDiv.textContent = "Error reaching server.";
+      }
+    });
+  </script>
+</body>
+</html>
