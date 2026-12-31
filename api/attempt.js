@@ -22,6 +22,21 @@ const prevDay = (d) => new Date(Date.parse(d + 'T00:00:00Z') - 86400000).toISOSt
 const shiftDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const istDateOf = (ts) => new Date(new Date(ts).getTime() + 19800000).toISOString().slice(0, 10);
 
+// Daily quest XP, worked out from ranked first attempts only, so it can't be
+// faked and needs no extra table. Keep in step with DAILY_QUESTS in index.html.
+function questProgress(results) { // one day's is_correct values, oldest first
+  let run = 0, bestRun = 0;
+  for (const ok of results) { run = ok ? run + 1 : 0; if (run > bestRun) bestRun = run; }
+  const answered = results.length;
+  return { answered, run, bestRun, xp: (answered >= 10 ? 50 : 0) + (bestRun >= 5 ? 75 : 0) + (answered >= 15 ? 40 : 0) };
+}
+
+async function questsToday(u, day) {
+  const from = new Date(Date.parse(day + 'T00:00:00Z') - 19800000).toISOString(); // IST midnight
+  const r = await sb.select('attempts', `telegram_id=eq.${u.id}&created_at=gte.${from}&select=is_correct&order=created_at.asc`);
+  return r.ok && Array.isArray(r.data) ? { day, ...questProgress(r.data.map((a) => a.is_correct)) } : null;
+}
+
 async function touchUser(u) {
   await sb.insert('users', {
     telegram_id: u.id, username: u.username || null, first_name: u.first_name || null,
@@ -58,7 +73,7 @@ module.exports = async (req, res) => {
         const [meToday, userRow, atts] = await Promise.all([
           sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
           sb.select('users', `telegram_id=eq.${u.id}&select=created_at,first_name,last_name,username,photo_url`),
-          sb.selectPages('attempts', `telegram_id=eq.${u.id}&select=subject,is_correct,created_at&order=created_at.desc`, { pageSize: 1000, maxPages: 3 })
+          sb.selectPages('attempts', `telegram_id=eq.${u.id}&select=subject,is_correct,created_at&order=created_at.desc`, { pageSize: 1000, maxPages: 20 })
         ]);
         if (!meToday.ok) throw new Error(meToday.error);
 
@@ -68,7 +83,8 @@ module.exports = async (req, res) => {
         for (const a of atts) {
           if (a.is_correct) correct++;
           const d = istDateOf(a.created_at);
-          const de = byDay.get(d) || { answered: 0, correct: 0 };
+          const de = byDay.get(d) || { answered: 0, correct: 0, results: [] };
+          de.results.unshift(a.is_correct); // attempts arrive newest first
           de.answered++; if (a.is_correct) de.correct++;
           byDay.set(d, de);
           const se = bySub.get(a.subject) || { answered: 0, correct: 0 };
@@ -81,6 +97,11 @@ module.exports = async (req, res) => {
           accuracy: answered ? Math.round((correct / answered) * 1000) / 10 : 0,
           score: correct * 4 - (answered - correct)
         };
+
+        let questXp = 0;
+        for (const e of byDay.values()) questXp += questProgress(e.results).xp;
+        totals.questXp = questXp;
+        totals.xp = totals.score + questXp; // rank XP; the daily leaderboard stays +4 / -1
 
         let streak = 0, cursor = day;
         if (!byDay.has(cursor)) cursor = prevDay(cursor); // today not played yet: streak survives until IST midnight
@@ -104,7 +125,8 @@ module.exports = async (req, res) => {
 
         return res.json({
           day, user: { telegram_id: u.id, ...(userRow.ok && userRow.data[0] ? userRow.data[0] : {}) },
-          today: meToday.data[0] || null, totals, streak, bestStreak, last7, subjects
+          today: meToday.data[0] || null, totals, streak, bestStreak, last7, subjects,
+          quests: { day, ...questProgress(byDay.has(day) ? byDay.get(day).results : []) }
         });
       }
 
@@ -174,14 +196,17 @@ module.exports = async (req, res) => {
       }
 
       await touchUser(u);
-      const me = await sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`);
+      const [me, quests] = await Promise.all([
+        sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
+        questsToday(u, day)
+      ]);
 
       return res.json({
         correct: already && prior ? prior.is_correct : correct,
         selected: already && prior ? prior.selected : selected,
         answer: q.answer, explanation: q.explanation, distractors: q.distractors,
         pearl: q.pearl, topic: q.topic, subject: q.subject,
-        alreadyAttempted: already, day,
+        alreadyAttempted: already, day, quests,
         today: me.ok && me.data[0] ? me.data[0] : null
       });
     }
