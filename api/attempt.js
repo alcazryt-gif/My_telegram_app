@@ -9,10 +9,14 @@
 // GET /api/attempt?view=profile  -> totals, streak, last 7 days,
 //                                   per-subject mastery for Profile
 // GET /api/attempt?view=mistakes -> the user's wrong first attempts,
-//                                   as question ids grouped by subject
+//                                   as question ids grouped by subject,
+//                                   with the IST day of each mistake
 // GET /api/attempt?view=mistakes&subject=<name>
 //                                -> those questions in full, answers
 //                                   included (already revealed to them)
+// GET /api/attempt?view=questions&ids=<id,id,...>
+//                                -> up to 50 questions in full, only ones
+//                                   this user has already answered
 // Auth: X-Telegram-Init-Data on every call.
 // ============================================================
 const { authFromRequest } = require('./_auth');
@@ -35,6 +39,19 @@ async function questsToday(u, day) {
   const from = new Date(Date.parse(day + 'T00:00:00Z') - 19800000).toISOString(); // IST midnight
   const r = await sb.select('attempts', `telegram_id=eq.${u.id}&created_at=gte.${from}&select=is_correct&order=created_at.asc`);
   return r.ok && Array.isArray(r.data) ? { day, ...questProgress(r.data.map((a) => a.is_correct)) } : null;
+}
+
+// What everyone chose on one question, and the middle time taken.
+const PEERS_MIN = 5; // below this many students, percentages would mislead
+async function peersFor(qid) {
+  const r = await sb.select('attempts', `question_id=eq.${qid}&select=selected,time_ms&order=created_at.desc&limit=1000`);
+  if (!r.ok || !Array.isArray(r.data)) return null;
+  const counts = [0, 0, 0, 0];
+  for (const a of r.data) if (counts[a.selected] !== undefined) counts[a.selected]++;
+  const total = counts.reduce((s, n) => s + n, 0);
+  if (total < PEERS_MIN) return { enough: false, need: PEERS_MIN, total };
+  const times = r.data.map((a) => Number(a.time_ms)).filter((t) => t > 0).sort((a, b) => a - b);
+  return { enough: true, need: PEERS_MIN, total, counts, medianMs: times.length ? times[Math.floor(times.length / 2)] : 0 };
 }
 
 async function touchUser(u) {
@@ -145,9 +162,11 @@ module.exports = async (req, res) => {
           const bySub = new Map();
           for (const a of wrong) {
             if (!bySub.has(a.subject)) bySub.set(a.subject, []);
-            bySub.get(a.subject).push(a.question_id);
+            bySub.get(a.subject).push(a);
           }
-          return res.json({ subjects: [...bySub.entries()].map(([name, ids]) => ({ subject: name, ids })) });
+          return res.json({ subjects: [...bySub.entries()].map(([name, rows]) => ({
+            subject: name, ids: rows.map((a) => a.question_id), days: rows.map((a) => istDateOf(a.created_at))
+          })) });
         }
 
         // Fetch the questions in small groups so the request URL stays short.
@@ -166,7 +185,25 @@ module.exports = async (req, res) => {
             .map((a) => ({ ...byId.get(a.question_id), selected: a.selected }))
         });
       }
-      return res.status(400).json({ error: 'view must be rank, profile or mistakes' });
+
+      if (view === 'questions') {
+        const ids = [...new Set((new URL(req.url, 'http://local').searchParams.get('ids') || '').toLowerCase().split(','))]
+          .filter((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)).slice(0, 50);
+        if (!ids.length) return res.json({ questions: [] });
+        const list = ids.join(',');
+        // Answers are included, so only questions this user has already answered are returned.
+        const [mine, qs, bad] = await Promise.all([
+          sb.select('attempts', `telegram_id=eq.${u.id}&question_id=in.(${list})&select=question_id,selected`),
+          sb.select('questions', `id=in.(${list})&select=id,subject,topic,vignette,options,answer,explanation,distractors,pearl`),
+          sb.select('question_reports', `retired=eq.true&question_id=in.(${list})&select=question_id`)
+        ]);
+        if (!mine.ok) throw new Error(mine.error);
+        if (!qs.ok) throw new Error(qs.error);
+        const chosen = new Map(mine.data.map((a) => [a.question_id, a.selected]));
+        const removed = new Set(bad.ok && Array.isArray(bad.data) ? bad.data.map((r) => r.question_id) : []);
+        return res.json({ questions: qs.data.filter((q) => chosen.has(q.id) && !removed.has(q.id)).map((q) => ({ ...q, selected: chosen.get(q.id) })) });
+      }
+      return res.status(400).json({ error: 'view must be rank, profile, mistakes or questions' });
     }
 
     // ---------------- POST: verified attempt ----------------
@@ -200,9 +237,10 @@ module.exports = async (req, res) => {
       }
 
       await touchUser(u);
-      const [me, quests] = await Promise.all([
+      const [me, quests, peers] = await Promise.all([
         sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
-        questsToday(u, day)
+        questsToday(u, day),
+        peersFor(q.id)
       ]);
 
       return res.json({
@@ -210,7 +248,7 @@ module.exports = async (req, res) => {
         selected: already && prior ? prior.selected : selected,
         answer: q.answer, explanation: q.explanation, distractors: q.distractors,
         pearl: q.pearl, topic: q.topic, subject: q.subject,
-        alreadyAttempted: already, day, quests,
+        alreadyAttempted: already, day, quests, peers,
         today: me.ok && me.data[0] ? me.data[0] : null
       });
     }
