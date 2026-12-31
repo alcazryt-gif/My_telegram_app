@@ -1,7 +1,8 @@
 // ============================================================
 // Shared Gemini generation layer: item-writer prompts, JSON schemas,
 // 503/429 retry with backoff, and strict validation before anything
-// touches the question bank.
+// touches the question bank. Every new question is also answered blind by a
+// second AI call (checkItems) and dropped if that answer differs from the key.
 // ============================================================
 const MODEL = 'gemini-3.5-flash-lite';
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -31,6 +32,20 @@ const SYSTEM_MCQ = [
   'Vary patient demographics, presentations and numeric values across items. No duplicate or near-duplicate stems.'
 ].join(' ');
 
+const SYSTEM_CHECK = [
+  'You are a careful NEET PG examiner checking draft MCQs before students see them.',
+  'You are not told the intended answer. For each question, work it out yourself from standard textbooks and current Indian guidelines.',
+  'reasoning: 1-3 sentences. answer: the 0-based index of the single best option.',
+  'sound: false if any fact in the stem is wrong or contradictory, if no option is correct, or if two options are equally defensible; otherwise true.'
+].join(' ');
+
+const SYSTEM_REVIEW = [
+  'You are a senior NEET PG examiner reviewing a practice MCQ that a student has reported.',
+  'Work out the answer yourself from standard textbooks and current Indian guidelines before looking at the key.',
+  'valid: false if the keyed answer is wrong or outdated, if another option is equally correct, or if the stem or explanation has a factual error that matters. Otherwise true. Spelling or wording slips alone do not make it invalid.',
+  'note: one short plain sentence, written to the student, giving the medical reason.'
+].join(' ');
+
 const SYSTEM_DOUBT = [
   'You are a crisp, exam-focused NEET PG faculty mentor.',
   'Educational exam prep only; never give real-world patient treatment advice.',
@@ -54,6 +69,31 @@ const MCQ_ITEM_SCHEMA = {
   },
   required: ['topic', 'vignette', 'options', 'answer', 'explanation', 'distractors', 'pearl', 'difficulty', 'high_yield']
 };
+// Used when the student typed a topic without choosing a subject.
+const MCQ_ANY_SUBJECT_SCHEMA = {
+  ...MCQ_ITEM_SCHEMA,
+  properties: { subject: { type: 'string', enum: SUBJECTS.map((s) => s.name) }, ...MCQ_ITEM_SCHEMA.properties },
+  required: ['subject', ...MCQ_ITEM_SCHEMA.required]
+};
+const TWIST_SCHEMA = {
+  ...MCQ_ITEM_SCHEMA,
+  properties: { twist: { type: 'string' }, ...MCQ_ITEM_SCHEMA.properties },
+  required: ['twist', ...MCQ_ITEM_SCHEMA.required]
+};
+const CHECK_SCHEMA = {
+  type: 'object',
+  properties: { results: { type: 'array', items: {
+    type: 'object',
+    properties: { reasoning: { type: 'string' }, answer: { type: 'integer' }, sound: { type: 'boolean' } },
+    required: ['reasoning', 'answer', 'sound'], propertyOrdering: ['reasoning', 'answer', 'sound']
+  } } },
+  required: ['results']
+};
+const REVIEW_SCHEMA = {
+  type: 'object',
+  properties: { reasoning: { type: 'string' }, valid: { type: 'boolean' }, note: { type: 'string' } },
+  required: ['reasoning', 'valid', 'note'], propertyOrdering: ['reasoning', 'valid', 'note']
+};
 const BATCH_SCHEMA = { type: 'object', properties: { questions: { type: 'array', items: MCQ_ITEM_SCHEMA } }, required: ['questions'] };
 const DOUBT_SCHEMA = {
   type: 'object',
@@ -63,13 +103,14 @@ const DOUBT_SCHEMA = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function call({ system, prompt, schema, temperature = 0.9, maxTokens = 4096, timeoutMs = 28000, retries = 3 }) {
+async function call({ system, prompt, schema, temperature = 0.9, maxTokens = 4096, timeoutMs = 28000, retries = 3, thinking }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY not configured');
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: 'application/json', responseSchema: schema }
+    generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: 'application/json', responseSchema: schema,
+      ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}) }
   };
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -106,6 +147,8 @@ async function call({ system, prompt, schema, temperature = 0.9, maxTokens = 409
 
 const normVignette = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 160);
 
+const normVignetteFull = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
 function sanitizeMcq(it, subject) {
   if (!it || typeof it !== 'object') return null;
   const opts = Array.isArray(it.options) ? it.options.map((o) => String(o || '').trim()).filter(Boolean) : [];
@@ -129,9 +172,24 @@ function sanitizeMcq(it, subject) {
   };
 }
 
+// The blind second check. Returns only the items whose key it agrees with.
+async function checkItems(items) {
+  if (!items.length) return [];
+  const prompt = [
+    `Check these ${items.length} question(s). Return JSON {"results":[...]} with exactly one result per question, in the same order.`,
+    ...items.map((it, i) => `\nQuestion ${i + 1} (${it.subject}): ${it.vignette}\n${it.options.map((o, k) => `${k}: ${o}`).join('\n')}`)
+  ].join('\n');
+  const data = await call({ system: SYSTEM_CHECK, prompt, schema: CHECK_SCHEMA, temperature: 0, maxTokens: 8192, timeoutMs: 25000, retries: 1, thinking: 'medium' });
+  const results = Array.isArray(data.results) ? data.results : [];
+  if (results.length !== items.length) return []; // can't tell which result belongs to which question
+  return items.filter((it, i) => results[i] && results[i].sound === true && Number(results[i].answer) === it.answer);
+}
+
 async function generateBatch({ subject, count, avoid = [], highYield = false, focus = '' }) {
   const prompt = [
-    `Write ${count} distinct NEET PG MCQs for the subject "${subject}".`,
+    subject
+      ? `Write ${count} distinct NEET PG MCQs for the subject "${subject}".`
+      : `Write ${count} distinct NEET PG MCQs. Set subject to the NEET PG subject that fits the topic best.`,
     highYield
       ? 'Every item must be a repeatedly-tested high-yield classic (set high_yield=true on all).'
       : 'Mix difficulty roughly 20% easy, 50% medium, 30% hard; mark about half as high_yield=true.',
@@ -139,15 +197,58 @@ async function generateBatch({ subject, count, avoid = [], highYield = false, fo
     focus ? `Topic focus: ${focus}. Center the vignette on it.` : '',
     'Return JSON: {"questions":[...]}.'
   ].filter(Boolean).join(' ');
-  const data = await call({ system: SYSTEM_MCQ, prompt, schema: BATCH_SCHEMA, temperature: 1.0, maxTokens: 4096, timeoutMs: 30000 });
+  const data = await call({ system: SYSTEM_MCQ, prompt, schema: subject ? BATCH_SCHEMA : { type: 'object', properties: { questions: { type: 'array', items: MCQ_ANY_SUBJECT_SCHEMA } }, required: ['questions'] }, temperature: 1.0, maxTokens: 4096, timeoutMs: 30000 });
   const items = Array.isArray(data.questions) ? data.questions : [];
-  return items.map((it) => sanitizeMcq(it, subject)).filter(Boolean);
+  const valid = items.map((it) => {
+    const name = subject || (it && it.subject);
+    return SUBJECTS.some((s) => s.name === name) ? sanitizeMcq(it, name) : null;
+  }).filter(Boolean);
+  return checkItems(valid);
 }
 
 async function generateOne({ subject, highYield = false, focus = '' }) {
-  const items = await generateBatch({ subject, count: 1, highYield, focus });
-  if (!items.length) throw new Error('No valid question generated');
-  return items[0];
+  for (let tries = 0; tries < 2; tries++) {
+    const items = await generateBatch({ subject, count: 1, highYield, focus });
+    if (items.length) return items[0];
+  }
+  throw new Error('No question passed the accuracy check');
+}
+
+// Same case with one clue changed, so that a different answer becomes correct.
+async function twistCase({ subject, vignette, options, answer, explanation }) {
+  const prompt = [
+    `Here is a NEET PG case (${subject}) the student has just answered.`,
+    `Vignette: ${vignette}`,
+    `Options: ${options.map((o, k) => `${k}: ${o}`).join(' | ')}`,
+    `Correct option: ${options[answer]}. Why: ${explanation}`,
+    'Rewrite it with exactly ONE clinical clue changed or added (for example pregnancy, age, a lab value, an allergy, a drug, timing) so that the correct answer becomes a DIFFERENT option.',
+    'Keep every other word of the vignette the same. Keep the same four options, replacing one or two only if no other option could become correct.',
+    'twist: the changed clue only, under 15 words, starting with "Now", and never hinting at the answer. explanation: why this one clue changes the answer.',
+    'Return JSON for the one new question.'
+  ].join('\n');
+  for (let tries = 0; tries < 2; tries++) {
+    const raw = await call({ system: SYSTEM_MCQ, prompt, schema: TWIST_SCHEMA, temperature: 0.8, maxTokens: 4096, timeoutMs: 25000, retries: 1, thinking: 'low' });
+    const it = sanitizeMcq(raw, subject);
+    const twist = String((raw && raw.twist) || '').trim();
+    if (!it || !twist || normVignetteFull(it.vignette) === normVignetteFull(vignette)) continue;
+    if (it.options[it.answer].toLowerCase() === String(options[answer]).trim().toLowerCase()) continue;
+    if ((await checkItems([it])).length) return { ...it, twist };
+  }
+  throw new Error('No twist passed the accuracy check');
+}
+
+// Second opinion on a question a student has reported.
+async function reviewReport({ question: q, reason }) {
+  const prompt = [
+    `The student says: ${reason}.`,
+    `Question (${q.subject}): ${q.vignette}`,
+    `Options: ${q.options.map((o, k) => `${k}: ${o}`).join(' | ')}`,
+    `Keyed answer: ${q.answer}: ${q.options[q.answer]}`,
+    `Explanation shown: ${q.explanation}`
+  ].join('\n');
+  const d = await call({ system: SYSTEM_REVIEW, prompt, schema: REVIEW_SCHEMA, temperature: 0, maxTokens: 8192, timeoutMs: 25000, retries: 1, thinking: 'medium' });
+  if (typeof d.valid !== 'boolean') throw new Error('Review gave no verdict');
+  return { valid: d.valid, note: String(d.note || '').trim().slice(0, 400) };
 }
 
 async function solveDoubt({ question, subject }) {
@@ -163,4 +264,4 @@ async function solveDoubt({ question, subject }) {
   return out;
 }
 
-module.exports = { SUBJECTS, generateBatch, generateOne, solveDoubt, sanitizeMcq, normVignette };
+module.exports = { SUBJECTS, generateBatch, generateOne, twistCase, reviewReport, solveDoubt, sanitizeMcq, normVignette };
