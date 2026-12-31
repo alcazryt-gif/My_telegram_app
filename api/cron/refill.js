@@ -1,5 +1,8 @@
 // ============================================================
-// Daily deficit-based bank refill. Scheduled by vercel.json at
+// Daily deficit-based bank refill. Keeps `target` questions per
+// subject UNSEEN by the busiest student in that subject, so the
+// bank grows as students work through it.
+// Scheduled by vercel.json at
 // 18:00 UTC = 23:30 IST, topping subjects up before the IST day flips.
 // Vercel Cron automatically sends `Authorization: Bearer $CRON_SECRET`.
 //
@@ -15,8 +18,9 @@
 const sb = require('../_supabase');
 const { generateBatch, normVignette, SUBJECTS } = require('../_gemini');
 
-const DEFAULT_TARGET = Number(process.env.REFILL_TARGET || 30); // questions per subject
+const DEFAULT_TARGET = Number(process.env.REFILL_TARGET || 30); // unseen questions per subject
 const BATCH = 5;
+const WORKERS = 3; // subjects filled at the same time
 const BUDGET_MS = 48000;
 const MIN_WINDOW_MS = 12000; // don't start a Gemini call with less than this left
 
@@ -41,29 +45,44 @@ module.exports = async (req, res) => {
       names = [only];
     }
 
-    const counts = await Promise.all(names.map((n) => sb.count('questions', `subject=eq.${encodeURIComponent(n)}`)));
+    // How many questions the busiest student has answered in each subject.
+    const [counts, attempts] = await Promise.all([
+      Promise.all(names.map((n) => sb.count('questions', `subject=eq.${encodeURIComponent(n)}`))),
+      sb.selectPages('attempts',
+        `select=telegram_id,subject${only ? `&subject=eq.${encodeURIComponent(only)}` : ''}&order=created_at.desc,question_id.asc`,
+        { pageSize: 1000, maxPages: 20 })
+    ]);
+    const perStudent = new Map();
+    const busiest = {};
+    for (const a of attempts) {
+      const k = `${a.telegram_id}|${a.subject}`;
+      const n = (perStudent.get(k) || 0) + 1;
+      perStudent.set(k, n);
+      if (n > (busiest[a.subject] || 0)) busiest[a.subject] = n;
+    }
+
     const plan = names
-      .map((n, i) => ({ subject: n, before: counts[i], added: 0, target }))
-      .filter((p) => p.before < target)
-      .sort((a, b) => a.before - b.before); // largest deficit first
+      .map((n, i) => ({ subject: n, before: counts[i], added: 0, target: target + (busiest[n] || 0) }))
+      .filter((p) => p.before < p.target)
+      .sort((a, b) => (b.target - b.before) - (a.target - a.before)); // largest deficit first
 
     if (dry) {
       return res.json({
         ok: true, dry: true, target, durationMs: Date.now() - t0,
-        deficits: plan.map((p) => ({ subject: p.subject, stock: p.before, deficit: target - p.before })),
-        remainingDeficit: plan.reduce((s, p) => s + (target - p.before), 0)
+        deficits: plan.map((p) => ({ subject: p.subject, stock: p.before, wanted: p.target, deficit: p.target - p.before })),
+        remainingDeficit: plan.reduce((s, p) => s + (p.target - p.before), 0)
       });
     }
 
-    for (const p of plan) {
-      while (p.before + p.added < target && Date.now() - t0 < BUDGET_MS - MIN_WINDOW_MS) {
-        const need = target - p.before - p.added;
+    const fill = async (p) => {
+      while (p.before + p.added < p.target && Date.now() - t0 < BUDGET_MS - MIN_WINDOW_MS) {
+        const need = p.target - p.before - p.added;
         const n = Math.min(BATCH, need);
 
         const recent = await sb.select('questions',
-          `subject=eq.${encodeURIComponent(p.subject)}&select=topic,vignette&order=created_at.desc&limit=40`);
+          `subject=eq.${encodeURIComponent(p.subject)}&select=topic,vignette&order=created_at.desc&limit=200`);
         const rows = recent.ok && Array.isArray(recent.data) ? recent.data : [];
-        const avoid = [...new Set(rows.map((r) => r.topic).filter(Boolean))].slice(0, 12);
+        const avoid = [...new Set(rows.map((r) => r.topic).filter(Boolean))].slice(0, 40);
         const existing = new Set(rows.map((r) => normVignette(r.vignette)));
 
         let items = [];
@@ -84,14 +103,17 @@ module.exports = async (req, res) => {
         if (!ins.ok) { p.error = ins.error; break; }
         p.added += fresh.length;
       }
-      if (Date.now() - t0 >= BUDGET_MS - MIN_WINDOW_MS) break;
-    }
+    };
+    const queue = [...plan];
+    await Promise.all(Array.from({ length: WORKERS }, async () => {
+      while (queue.length && Date.now() - t0 < BUDGET_MS - MIN_WINDOW_MS) await fill(queue.shift());
+    }));
 
-    const remainingDeficit = plan.reduce((s, p) => s + Math.max(0, target - p.before - p.added), 0);
+    const remainingDeficit = plan.reduce((s, p) => s + Math.max(0, p.target - p.before - p.added), 0);
     return res.json({
       ok: true, ranAt: new Date().toISOString(), durationMs: Date.now() - t0, target,
       results: plan.map((p) => ({
-        subject: p.subject, before: p.before, added: p.added, after: p.before + p.added,
+        subject: p.subject, wanted: p.target, before: p.before, added: p.added, after: p.before + p.added,
         ...(p.skipped ? { skipped: 'no fresh items' } : {}), ...(p.error ? { error: p.error } : {})
       })),
       remainingDeficit
