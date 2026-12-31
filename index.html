@@ -433,6 +433,77 @@
       font-size: 11px;
       color: var(--text-secondary);
     }
+        /* RPG Rank & Quest Styles */
+    .rank-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px;
+      background: var(--bg-surface-secondary);
+      border-radius: 16px;
+    }
+    .rank-icon { font-size: 28px; }
+    .rank-info { flex: 1; }
+    .rank-title { font-size: 16px; font-weight: 700; color: var(--accent-primary); display: block; }
+    .rank-sub { font-size: 11px; color: var(--text-secondary); }
+    
+    .xp-bar-bg {
+      height: 6px;
+      background: var(--border-hairline);
+      border-radius: 99px;
+      margin-top: 6px;
+      overflow: hidden;
+    }
+    .xp-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent-primary), var(--ok));
+      border-radius: 99px;
+      transition: width 0.5s ease;
+    }
+
+    .mastery-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .mastery-item {
+      background: var(--bg-surface-secondary);
+      border-radius: 12px;
+      padding: 10px 6px;
+      text-align: center;
+      border: 1px solid var(--border-hairline);
+    }
+    .mastery-icon { font-size: 20px; display: block; margin-bottom: 4px; }
+    .mastery-name { font-size: 10px; font-weight: 600; color: var(--text-secondary); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mastery-lvl { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; display: block; }
+
+    .quest-scroll {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 4px 0 12px;
+      scrollbar-width: none;
+    }
+    .quest-scroll::-webkit-scrollbar { display: none; }
+    .quest-card {
+      flex: 0 0 85%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      padding: 12px;
+      position: relative;
+    }
+    .quest-card.done {
+      background: var(--ok-tint);
+      border-color: var(--ok);
+    }
+    .quest-title { font-size: 13px; font-weight: 700; margin-bottom: 4px; display: block; }
+    .quest-reward { font-size: 10px; font-weight: 700; color: var(--accent-primary); text-transform: uppercase; }
+    .quest-card.done .quest-reward { color: var(--ok); }
+    .quest-prog { font-size: 11px; color: var(--text-secondary); margin-top: 6px; display: block; }
+
   </style>
 </head>
 <body>
@@ -611,6 +682,28 @@
     const LETTERS = ["A", "B", "C", "D"];
     const istDay = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
     const fmtScore = (n) => (n > 0 ? "+" : "") + n;
+        /* --- RPG Logic --- */
+    const RANKS = [
+      { min: 0, title: 'Medical Student', icon: '🎓', next: 100 },
+      { min: 100, title: 'Intern', icon: '🩺', next: 500 },
+      { min: 500, title: 'Resident', icon: '🏥', next: 1500 },
+      { min: 1500, title: 'Registrar', icon: '📋', next: 3000 },
+      { min: 3000, title: 'Consultant', icon: '👑', next: 5000 }
+    ];
+    function getRank(score) {
+      let current = RANKS[0];
+      for (let r of RANKS) { if (score >= r.min) current = r; }
+      const progress = Math.min(100, Math.max(0, ((score - current.min) / (current.next - current.min)) * 100));
+      return { ...current, progress };
+    }
+
+    function getMastery(acc) {
+      if (acc >= 90) return { level: 'Master', color: '#FFD700', icon: '🏆' };
+      if (acc >= 75) return { level: 'Expert', color: 'var(--accent-primary)', icon: '⚡' };
+      if (acc >= 50) return { level: 'Apprentice', color: 'var(--text-secondary)', icon: '📖' };
+      return { level: 'Novice', color: 'var(--bad)', icon: '🌱' };
+    }
+
 
     let stats = (() => {
       try {
@@ -907,34 +1000,68 @@
     }
 
     /* ---------- PROFILE ---------- */
-    async function loadProfile() {
+        async function loadProfile() {
       const u = tg?.initDataUnsafe?.user;
+      const pRows = document.getElementById("profileRows");
+      
       if (!CLOUD) {
-        if (u) {
-          pName.textContent = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Candidate";
-          pHandle.textContent = u.username ? `@${u.username}` : `ID ${u.id}`;
-        }
-        document.getElementById("profileRows").innerHTML = `
-          <div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--text-secondary);">On this device</span></div>`;
+        pName.textContent = [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "Candidate";
+        pHandle.textContent = u?.username ? `@${u.username}` : `ID ${u?.id || ''}`;
+        pRows.innerHTML = `<div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--text-secondary);">On this device</span></div>`;
         paintStats();
         return;
       }
+
       try {
         const j = await api("/api/attempt?view=profile");
         serverProfile = j;
-        const name = [j.user?.first_name, j.user?.last_name].filter(Boolean).join(" ")
-          || (u && [u.first_name, u.last_name].filter(Boolean).join(" ")) || "Candidate";
+        const name = [j.user?.first_name, j.user?.last_name].filter(Boolean).join(" ") || u?.first_name || "Candidate";
         pName.textContent = name;
-        pHandle.textContent = j.user?.username ? `@${j.user.username}` : (u?.username ? `@${u.username}` : `ID ${u?.id ?? ""}`);
+        pHandle.textContent = j.user?.username ? `@${j.user.username}` : (u?.username ? `@${u.username}` : `ID ${u?.id || ''}`);
+        
         if (j.today) cloudToday = j.today;
         paintStats();
-        document.getElementById("profileRows").innerHTML = `
-          <div class="list-row"><div><span class="row-label">Streak</span><span class="row-sub">Best ${j.bestStreak || 0} days</span></div><span class="row-val">${j.streak || 0} d</span></div>
+
+        // 1. Calculate RPG Data
+        const rankData = getRank(j.totals.score);
+        const nextRank = RANKS.find(r => r.min === rankData.next) || RANKS[RANKS.length-1];
+
+        // 2. Build Profile HTML
+        let html = `
+          <div class="rank-header">
+            <span class="rank-icon">${rankData.icon}</span>
+            <div class="rank-info">
+              <span class="rank-title">${rankData.title}</span>
+              <span class="rank-sub">${j.totals.score} pts to ${nextRank.title} (${nextRank.min - j.totals.score} needed)</span>
+              <div class="xp-bar-bg"><div class="xp-bar-fill" style="width: ${rankData.progress}%"></div></div>
+            </div>
+          </div>
+          
+          <div class="list-row"><div><span class="row-label">Streak</span><span class="row-sub">Best ${j.bestStreak || 0} days</span></div><span class="row-val">${j.streak || 0} 🔥</span></div>
           <div class="list-row"><div><span class="row-label">Today</span><span class="row-sub">Verified · +4 / −1</span></div><span class="row-val">${j.today ? fmtScore(j.today.score) + " pts" : "—"}</span></div>
-          <div class="list-row"><div><span class="row-label">All-time score</span><span class="row-sub">${j.totals.answered} answered</span></div><span class="row-val">${fmtScore(j.totals.score)}</span></div>
-          <div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--ok);">Server-verified</span></div>`;
+          <div class="list-row"><span class="row-label">Subject Mastery</span><span class="row-val" style="font-size:11px;">Top subjects</span></div>
+          <div class="mastery-grid">
+        `;
+
+        // 3. Build Mastery Grid
+        const subjects = j.subjects || [];
+        const displaySubs = subjects.slice(0, 6);
+        displaySubs.forEach(s => {
+          const m = getMastery(s.accuracy);
+          html += `
+            <div class="mastery-item">
+              <span class="mastery-icon">${m.icon}</span>
+              <span class="mastery-name">${label(s.subject)}</span>
+              <span class="mastery-lvl" style="color:${m.color}">${m.level}</span>
+            </div>
+          `;
+        });
+        
+        html += `</div>`;
+        pRows.innerHTML = html;
+
       } catch (e) {
-        document.getElementById("profileRows").innerHTML = `<div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--bad);">${esc(e.message || "Offline")}</span></div>`;
+        pRows.innerHTML = `<div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--bad);">${esc(e.message || "Offline")}</span></div>`;
       }
     }
 
