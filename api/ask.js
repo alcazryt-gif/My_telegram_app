@@ -1,10 +1,19 @@
-// api/ask.js — complete version with focus parameter
+// ============================================================
+// POST /api/ask   { mode: "mcq" | "doubt", subject, prompt, revision }
+//   Live Gemini calls: a typed-topic MCQ, or a doubt answer.
+// Auth: X-Telegram-Init-Data (verified HMAC), so that only people
+// inside the Telegram app can spend the Gemini quota.
+// ============================================================
+const { authFromRequest } = require('./_auth');
 const { generateOne, solveDoubt, SUBJECTS } = require('./_gemini');
 
 module.exports = async (req, res) => {
   try {
     if (req.method === 'GET') return res.json({ ok: true, service: 'ask', model: 'gemini-3.5-flash-lite' });
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    const auth = authFromRequest(req);
+    if (!auth.ok) return res.status(401).json({ error: 'Telegram auth failed', reason: auth.reason });
 
     let b = req.body;
     if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }
