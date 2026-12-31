@@ -759,16 +759,24 @@
 
     let quests = [];
     let currentStreak = 0;
+    let questDay = "";
+
+    function saveQuests() {
+      localStorage.setItem("neetpg_quests", JSON.stringify({ day: questDay, quests }));
+    }
 
     function loadQuests() {
+      questDay = istDay();
       const saved = JSON.parse(localStorage.getItem("neetpg_quests") || "{}");
-      if (saved.day !== istDay()) {
+      if (saved.day !== questDay) {
         // New day, reset quests
         quests = DAILY_QUESTS.map(q => ({ ...q, progress: 0, done: false }));
-        localStorage.setItem("neetpg_quests", JSON.stringify({ day: istDay(), quests }));
+        saveQuests();
       } else {
         quests = saved.quests;
       }
+      // Carry on the correct-in-a-row streak from where it was saved
+      currentStreak = quests.find(q => q.id === 'q2')?.progress || 0;
       renderQuests();
     }
 
@@ -785,6 +793,7 @@
     }
 
     function updateQuests(isCorrect) {
+      if (questDay !== istDay()) loadQuests(); // app left open past midnight IST
       let changed = false;
       quests.forEach(q => {
         if (q.done) return;
@@ -803,12 +812,10 @@
         if (q.id === 'q3') { q.progress++; if (q.progress >= q.target) { q.progress = q.target; q.done = true; changed = true; } }
       });
 
+      saveQuests(); // after every answer, so closing the app keeps progress
+      renderQuests();
       if (changed) {
-        localStorage.setItem("neetpg_quests", JSON.stringify({ day: istDay(), quests }));
-        renderQuests();
         try { tg?.HapticFeedback?.notificationOccurred?.("success"); } catch {}
-      } else {
-        renderQuests(); // Just update numbers
       }
     }
 
