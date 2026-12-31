@@ -524,6 +524,7 @@
       </div>
 
       <div class="pill-row" id="groupBar"></div>
+      <div class="quest-scroll" id="questContainer"></div>
 
       <div class="card">
         <div class="list-row">
@@ -702,6 +703,68 @@
       if (acc >= 75) return { level: 'Expert', color: 'var(--accent-primary)', icon: '⚡' };
       if (acc >= 50) return { level: 'Apprentice', color: 'var(--text-secondary)', icon: '📖' };
       return { level: 'Novice', color: 'var(--bad)', icon: '🌱' };
+    }
+
+    /* --- Daily Quests Logic --- */
+    const DAILY_QUESTS = [
+      { id: 'q1', text: 'Answer 10 MCQs', target: 10, xp: 50 },
+      { id: 'q2', text: 'Get 5 Correct in a Row', target: 5, xp: 75 },
+      { id: 'q3', text: 'Study for 15 Minutes', target: 15, xp: 40 } // We'll track this as 15 questions for simplicity
+    ];
+
+    let quests = [];
+    let currentStreak = 0;
+
+    function loadQuests() {
+      const saved = JSON.parse(localStorage.getItem("neetpg_quests") || "{}");
+      if (saved.day !== istDay()) {
+        // New day, reset quests
+        quests = DAILY_QUESTS.map(q => ({ ...q, progress: 0, done: false }));
+        localStorage.setItem("neetpg_quests", JSON.stringify({ day: istDay(), quests }));
+      } else {
+        quests = saved.quests;
+      }
+      renderQuests();
+    }
+
+    function renderQuests() {
+      const container = document.getElementById("questContainer");
+      if (!container) return;
+      container.innerHTML = quests.map(q => `
+        <div class="quest-card ${q.done ? 'done' : ''}">
+          <span class="quest-title">${q.text}</span>
+          <span class="quest-reward">+${q.xp} XP</span>
+          <span class="quest-prog">${q.done ? 'Completed!' : `${q.progress} / ${q.target}`}</span>
+        </div>
+      `).join("");
+    }
+
+    function updateQuests(isCorrect) {
+      let changed = false;
+      quests.forEach(q => {
+        if (q.done) return;
+        
+        // Quest 1: Answer 10 MCQs
+        if (q.id === 'q1') { q.progress++; if (q.progress >= q.target) { q.progress = q.target; q.done = true; changed = true; } }
+        
+        // Quest 2: 5 Correct in a Row
+        if (q.id === 'q2') {
+          if (isCorrect) { currentStreak++; } else { currentStreak = 0; }
+          q.progress = currentStreak;
+          if (q.progress >= q.target) { q.progress = q.target; q.done = true; changed = true; }
+        }
+
+        // Quest 3: Study 15 Mins (15 Qs)
+        if (q.id === 'q3') { q.progress++; if (q.progress >= q.target) { q.progress = q.target; q.done = true; changed = true; } }
+      });
+
+      if (changed) {
+        localStorage.setItem("neetpg_quests", JSON.stringify({ day: istDay(), quests }));
+        renderQuests();
+        try { tg?.HapticFeedback?.notificationOccurred?.("success"); } catch {}
+      } else {
+        renderQuests(); // Just update numbers
+      }
     }
 
 
@@ -885,6 +948,7 @@
       if (res.correct) stats.correct += 1;
       if (res.today) cloudToday = res.today;
       paintStats();
+         updateQuests(res.correct);
       try { tg?.HapticFeedback?.notificationOccurred?.(res.correct ? "success" : "warning"); } catch {}
 
       document.querySelectorAll(".choice").forEach((el, k) => {
@@ -1068,6 +1132,7 @@
     paintGroups();
     paintSubjects();
     paintStats();
+     loadQuests();
   </script>
 </body>
 </html>
