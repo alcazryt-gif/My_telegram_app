@@ -720,6 +720,7 @@
         headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": INIT, ...(opts.headers || {}) },
       });
       const j = await r.json().catch(() => null);
+      if (r.status === 401) throw new Error(CLOUD ? "Your Telegram session has expired. Close the app and open it again." : "Open this app from @Meowthassistant_bot in Telegram to get questions.");
       if (!r.ok) throw new Error((j && j.error) || ("Request failed (" + r.status + ")"));
       return j;
     }
@@ -789,20 +790,23 @@
       { min: 100, title: 'Intern', icon: '🩺', next: 500 },
       { min: 500, title: 'Resident', icon: '🏥', next: 1500 },
       { min: 1500, title: 'Registrar', icon: '📋', next: 3000 },
-      { min: 3000, title: 'Consultant', icon: '👑', next: 5000 }
+      { min: 3000, title: 'Consultant', icon: '👑', next: null } // top rank
     ];
     function getRank(score) {
       let current = RANKS[0];
       for (let r of RANKS) { if (score >= r.min) current = r; }
+      if (!current.next) return { ...current, progress: 100 };
       const progress = Math.min(100, Math.max(0, ((score - current.min) / (current.next - current.min)) * 100));
       return { ...current, progress };
     }
 
-    function getMastery(acc) {
-      if (acc >= 90) return { level: 'Master', color: '#FFD700', icon: '🏆' };
-      if (acc >= 75) return { level: 'Expert', color: 'var(--accent-primary)', icon: '⚡' };
-      if (acc >= 50) return { level: 'Apprentice', color: 'var(--text-secondary)', icon: '📖' };
-      return { level: 'Novice', color: 'var(--bad)', icon: '🌱' };
+    // Each level needs enough answers as well as accuracy, so one lucky question can't make a Master.
+    function getMastery(acc, answered) {
+      if (answered < 5) return { tier: 0, level: `${answered} of 5 done`, color: 'var(--text-secondary)', icon: '🔍' };
+      if (acc >= 90 && answered >= 20) return { tier: 4, level: 'Master', color: '#FFD700', icon: '🏆' };
+      if (acc >= 75 && answered >= 10) return { tier: 3, level: 'Expert', color: 'var(--accent-primary)', icon: '⚡' };
+      if (acc >= 50) return { tier: 2, level: 'Apprentice', color: 'var(--text-secondary)', icon: '📖' };
+      return { tier: 1, level: 'Novice', color: 'var(--bad)', icon: '🌱' };
     }
 
     /* --- Daily Quests Logic --- */
@@ -845,6 +849,27 @@
           <span class="quest-prog">${q.done ? 'Completed!' : `${q.progress} / ${q.target}`}</span>
         </div>
       `).join("");
+    }
+
+    // Quest progress as the server counts it (ranked questions only), so the XP shown is the XP earned.
+    function syncQuests(s) {
+      if (!s) return;
+      if (questDay !== istDay()) loadQuests();
+      if (s.day !== questDay) return;
+      let newlyDone = false;
+      quests.forEach(q => {
+        const best = q.id === 'q2' ? s.bestRun : s.answered;
+        const done = best >= q.target;
+        if (done && !q.done) newlyDone = true;
+        q.done = done;
+        q.progress = done ? q.target : (q.id === 'q2' ? s.run : s.answered);
+      });
+      currentStreak = s.run;
+      saveQuests();
+      renderQuests();
+      if (newlyDone) {
+        try { tg?.HapticFeedback?.notificationOccurred?.("success"); } catch {}
+      }
     }
 
     function updateQuests(isCorrect) {
@@ -1116,7 +1141,8 @@
       if (res.correct) stats.correct += 1;
       if (res.today) cloudToday = res.today;
       paintStats();
-         updateQuests(res.correct);
+      if (res.quests) syncQuests(res.quests);
+      else if (!CLOUD || (mcqData.source === "bank" && !res.alreadyAttempted)) updateQuests(res.correct);
       try { tg?.HapticFeedback?.notificationOccurred?.(res.correct ? "success" : "warning"); } catch {}
 
       paneResult.querySelectorAll(".choice").forEach((el, k) => {
@@ -1263,12 +1289,14 @@
         pName.textContent = name;
         pHandle.textContent = j.user?.username ? `@${j.user.username}` : (u?.username ? `@${u.username}` : `ID ${u?.id || ''}`);
         
+        syncQuests(j.quests);
         if (j.today) cloudToday = j.today;
         paintStats();
 
         // 1. Calculate RPG Data
-        const rankData = getRank(j.totals.score);
-        const nextRank = RANKS.find(r => r.min === rankData.next) || RANKS[RANKS.length-1];
+        const xp = j.totals.xp ?? j.totals.score; // answer points plus quest XP
+        const rankData = getRank(xp);
+        const nextRank = RANKS.find(r => r.min === rankData.next);
 
         // 2. Build Profile HTML
         let html = `
@@ -1276,22 +1304,25 @@
             <span class="rank-icon">${rankData.icon}</span>
             <div class="rank-info">
               <span class="rank-title">${rankData.title}</span>
-              <span class="rank-sub">${j.totals.score} pts to ${nextRank.title} (${nextRank.min - j.totals.score} needed)</span>
+              <span class="rank-sub">${xp} XP · ${nextRank ? `${nextRank.min - xp} more to ${nextRank.title}` : 'Top rank reached'}</span>
               <div class="xp-bar-bg"><div class="xp-bar-fill" style="width: ${rankData.progress}%"></div></div>
             </div>
           </div>
           
           <div class="list-row"><div><span class="row-label">Streak</span><span class="row-sub">Best ${j.bestStreak || 0} days</span></div><span class="row-val">${j.streak || 0} 🔥</span></div>
           <div class="list-row"><div><span class="row-label">Today</span><span class="row-sub">Verified · +4 / −1</span></div><span class="row-val">${j.today ? fmtScore(j.today.score) + " pts" : "—"}</span></div>
+          ${j.totals.questXp ? `<div class="list-row"><div><span class="row-label">Quest XP</span><span class="row-sub">Earned from daily quests, counts towards your rank</span></div><span class="row-val">+${j.totals.questXp}</span></div>` : ""}
           <div class="list-row"><span class="row-label">Subject Mastery</span><span class="row-val" style="font-size:11px;">Top subjects</span></div>
           <div class="mastery-grid">
         `;
 
         // 3. Build Mastery Grid
-        const subjects = j.subjects || [];
-        const displaySubs = subjects.slice(0, 6);
+        const displaySubs = (j.subjects || [])
+          .map(s => ({ ...s, m: getMastery(s.accuracy, s.answered) }))
+          .sort((a, b) => b.m.tier - a.m.tier || b.accuracy - a.accuracy || b.answered - a.answered)
+          .slice(0, 6);
         displaySubs.forEach(s => {
-          const m = getMastery(s.accuracy);
+          const m = s.m;
           html += `
             <div class="mastery-item">
               <span class="mastery-icon">${m.icon}</span>
