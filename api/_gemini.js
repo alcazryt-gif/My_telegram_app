@@ -129,13 +129,14 @@ function sanitizeMcq(it, subject) {
   };
 }
 
-async function generateBatch({ subject, count, avoid = [], highYield = false }) {
+async function generateBatch({ subject, count, avoid = [], highYield = false, focus = '' }) {
   const prompt = [
     `Write ${count} distinct NEET PG MCQs for the subject "${subject}".`,
     highYield
       ? 'Every item must be a repeatedly-tested high-yield classic (set high_yield=true on all).'
       : 'Mix difficulty roughly 20% easy, 50% medium, 30% hard; mark about half as high_yield=true.',
     avoid.length ? `Do NOT reuse these recently covered angles/topics: ${avoid.join('; ')}.` : '',
+    focus ? `Topic focus: ${focus}. Center the vignette on it.` : '',
     'Return JSON: {"questions":[...]}.'
   ].filter(Boolean).join(' ');
   const data = await call({ system: SYSTEM_MCQ, prompt, schema: BATCH_SCHEMA, temperature: 1.0, maxTokens: 4096, timeoutMs: 30000 });
@@ -143,8 +144,8 @@ async function generateBatch({ subject, count, avoid = [], highYield = false }) 
   return items.map((it) => sanitizeMcq(it, subject)).filter(Boolean);
 }
 
-async function generateOne({ subject, highYield = false }) {
-  const items = await generateBatch({ subject, count: 1, highYield });
+async function generateOne({ subject, highYield = false, focus = '' }) {
+  const items = await generateBatch({ subject, count: 1, highYield, focus });
   if (!items.length) throw new Error('No valid question generated');
   return items[0];
 }
