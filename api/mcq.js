@@ -36,16 +36,17 @@ module.exports = async (req, res) => {
     if (revision) filters.push('high_yield=eq.true');
     const fq = filters.join('&');
 
-    const [bank, attempts] = await Promise.all([
-      sb.select('questions', `select=id${fq ? '&' + fq : ''}&limit=2000`),
+    const [bank, attempts, bad] = await Promise.all([
+      sb.selectPages('questions', `select=id${fq ? '&' + fq : ''}&order=id.asc`, { pageSize: 1000, maxPages: 10 }),
       sb.selectPages('attempts',
-        `telegram_id=eq.${u.id}&select=question_id${subject !== 'mixed' ? `&subject=eq.${encodeURIComponent(subject)}` : ''}`,
-        { pageSize: 1000, maxPages: 5 })
+        `telegram_id=eq.${u.id}&select=question_id${subject !== 'mixed' ? `&subject=eq.${encodeURIComponent(subject)}` : ''}&order=question_id.asc`,
+        { pageSize: 1000, maxPages: 20 }),
+      sb.select('question_reports', 'retired=eq.true&select=question_id') // removed after reports
     ]);
-    if (!bank.ok) throw new Error(bank.error);
 
     const attempted = new Set(attempts.map((a) => a.question_id));
-    const unseen = (bank.data || []).filter((q) => !attempted.has(q.id));
+    if (bad.ok && Array.isArray(bad.data)) bad.data.forEach((r) => attempted.add(r.question_id));
+    const unseen = bank.filter((q) => !attempted.has(q.id));
 
     let mode = 'bank', row, remaining = unseen.length;
     if (unseen.length) {
