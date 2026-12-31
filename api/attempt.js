@@ -8,6 +8,11 @@
 // GET /api/attempt?view=rank     -> today's IST leaderboard + me
 // GET /api/attempt?view=profile  -> totals, streak, last 7 days,
 //                                   per-subject mastery for Profile
+// GET /api/attempt?view=mistakes -> the user's wrong first attempts,
+//                                   as question ids grouped by subject
+// GET /api/attempt?view=mistakes&subject=<name>
+//                                -> those questions in full, answers
+//                                   included (already revealed to them)
 // Auth: X-Telegram-Init-Data on every call.
 // ============================================================
 const { authFromRequest } = require('./_auth');
@@ -102,7 +107,40 @@ module.exports = async (req, res) => {
           today: meToday.data[0] || null, totals, streak, bestStreak, last7, subjects
         });
       }
-      return res.status(400).json({ error: 'view must be rank or profile' });
+
+      if (view === 'mistakes') {
+        const subject = new URL(req.url, 'http://local').searchParams.get('subject');
+        const wrong = await sb.selectPages('attempts',
+          `telegram_id=eq.${u.id}&is_correct=eq.false&select=question_id,subject,selected,created_at`
+          + `${subject ? `&subject=eq.${encodeURIComponent(subject)}` : ''}&order=created_at.desc,question_id.asc`,
+          { pageSize: 1000, maxPages: 5 });
+
+        if (!subject) {
+          const bySub = new Map();
+          for (const a of wrong) {
+            if (!bySub.has(a.subject)) bySub.set(a.subject, []);
+            bySub.get(a.subject).push(a.question_id);
+          }
+          return res.json({ subjects: [...bySub.entries()].map(([name, ids]) => ({ subject: name, ids })) });
+        }
+
+        // Fetch the questions in small groups so the request URL stays short.
+        const chunks = [];
+        for (let i = 0; i < wrong.length; i += 80) chunks.push(wrong.slice(i, i + 80).map((a) => a.question_id));
+        const parts = await Promise.all(chunks.map((ids) => sb.select('questions',
+          `id=in.(${ids.join(',')})&select=id,subject,topic,vignette,options,answer,explanation,distractors,pearl`)));
+        const byId = new Map();
+        for (const p of parts) {
+          if (!p.ok) throw new Error(p.error);
+          for (const q of p.data) byId.set(q.id, q);
+        }
+        return res.json({
+          subject,
+          questions: wrong.filter((a) => byId.has(a.question_id))
+            .map((a) => ({ ...byId.get(a.question_id), selected: a.selected }))
+        });
+      }
+      return res.status(400).json({ error: 'view must be rank, profile or mistakes' });
     }
 
     // ---------------- POST: verified attempt ----------------
