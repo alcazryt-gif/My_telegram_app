@@ -505,6 +505,29 @@
     .quest-prog { font-size: 11px; color: var(--text-secondary); margin-top: 6px; display: block; }
 
     /* Challenge Mode */
+    .choice .pct {
+      margin-left: auto;
+      padding-left: 6px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+    }
+    #dMistakes { position: relative; }
+    .due-badge {
+      position: absolute;
+      top: 2px;
+      left: calc(50% + 6px);
+      min-width: 17px;
+      padding: 1px 5px;
+      border-radius: 9999px;
+      background: var(--bad);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 15px;
+      text-align: center;
+    }
+    .due-badge[hidden] { display: none; }
     .twist-note {
       background: var(--accent-tint);
       border-radius: 12px;
@@ -709,6 +732,7 @@
       <button id="dMistakes" class="tap" type="button">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/></svg>
         Mistakes
+        <span id="dueBadge" class="due-badge" hidden></span>
       </button>
       <button id="dBoard" class="tap" type="button">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
@@ -1189,15 +1213,37 @@
       });
     }
 
+    const EXAM_PACE = 70; // seconds per question in the real paper (180 in 210 minutes)
+    function fmtTime(ms) {
+      const s = Math.max(1, Math.round(ms / 1000));
+      return s >= 600 ? "over 10 min" : s < 60 ? s + "s" : `${Math.floor(s / 60)}m ${s % 60}s`;
+    }
+
+    // "You took 48s · others usually take 1m 5s", and "62%" beside each option.
+    function statsLine(ms, peers) {
+      const line = [`You took ${fmtTime(ms)}`];
+      if (peers && peers.enough) {
+        if (peers.medianMs) line.push(`others usually take ${fmtTime(peers.medianMs)}`);
+        paneResult.querySelectorAll(".choice").forEach((el, k) => {
+          el.insertAdjacentHTML("beforeend", `<span class="pct">${Math.round((peers.counts[k] / peers.total) * 100)}%</span>`);
+        });
+      }
+      line.push(`exam pace is about ${EXAM_PACE}s`);
+      let html = `<div class="row-sub">${line.join(" · ")}</div>`;
+      if (peers) html += `<div class="row-sub">${peers.enough ? `Percentages show what ${peers.total} students chose` : `Percentages appear once ${peers.need} students have answered this (${peers.total} so far)`}</div>`;
+      return html;
+    }
+
     async function grade(i, btn) {
       if (answered || !mcqData) return;
       answered = true;
+      const tookMs = Date.now() - qStart;
       let res;
       try {
         if (mcqData.source === "bank") {
           res = await api("/api/attempt", {
             method: "POST",
-            body: JSON.stringify({ questionId: mcqData.id, selected: i, timeMs: Date.now() - qStart }),
+            body: JSON.stringify({ questionId: mcqData.id, selected: i, timeMs: tookMs }),
           });
         } else {
           res = {
@@ -1240,13 +1286,15 @@
       document.getElementById("exp").innerHTML = `
         <div class="notes">
           <div><strong>Answer: ${LETTERS[res.answer] || ""}</strong>${res.alreadyAttempted ? ' <span style="color:var(--text-secondary);">(first attempt already counted)</span>' : ""}</div>
+          ${statsLine(tookMs, res.peers)}
           ${mcqData.mixed && chSubject ? `<div class="row-sub">${esc(label(chSubject))}${res.topic || mcqData.topic ? " · " + esc(res.topic || mcqData.topic) : ""}</div>` : ""}
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
-          ${!res.correct && (mcqData.source === "bank" || CLOUD) ? '<div class="row-sub" style="margin-top:12px;">Saved to your Mistakes tab for review.</div>' : ""}
+          ${!res.correct && (mcqData.source === "bank" || CLOUD) ? '<div class="row-sub" style="margin-top:12px;">In your Mistakes tab. It comes back tomorrow.</div>' : ""}
           ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
           ${CLOUD && chSubject ? '<button id="twistBtn" class="btn-secondary tap" type="button">🔀 Twist this case</button>' : ""}
+          <div id="saveSlot"></div>
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
       `;
@@ -1255,6 +1303,7 @@
         const source = { subject: chSubject, vignette: mcqData.vignette, options: mcqData.options, answer: res.answer, explanation: res.explanation };
         twistBtn.onclick = () => { haptic("medium"); twistCase(source, twistBtn); };
       }
+      if (chSubject) addBookmark(document.getElementById("saveSlot"), mcqData, chSubject, i);
       if (mcqData.source === "bank") addReport(document.querySelector("#exp .notes"), mcqData.id);
       if (canChallenge) {
         document.getElementById("challengeBtn").onclick = () => {
@@ -1426,56 +1475,36 @@
       }
     }
 
-    /* ---------- MISTAKES ----------
-       The server lists every wrong first attempt on a ranked question. Retrying here never touches
-       the leaderboard. Which mistakes are fixed is kept in Telegram's own cloud
-       storage (synced across the student's devices), with a copy on the device. */
-    let mkSubjects = [];    // [{ subject, ids }] from the server
-    let mkFixed = null;     // { subject code: Set of short question ids }
-    let mkView = 0;         // goes up on every screen change, so late replies are ignored
+    /* ---------- MISTAKES + SAVED ----------
+       The server lists every wrong first attempt on a ranked question. Each one
+       comes back 1, 3, 7 and 21 days after the last review; four right answers
+       in a row, each when due, make it "mastered". A wrong answer starts it again.
+       The schedule and the bookmarks are kept in Telegram's own cloud storage
+       (synced across the student's devices), with a copy on the device.
+       Reviews never touch the leaderboard. */
+    const RV_GAPS = [1, 3, 7, 21];
+    const RV_DONE = RV_GAPS.length;
+    const RV_ROUND = 20;     // most questions in one review
+    const BM_MAX = 300, BQ_MAX = 100;
+    const BM_KEYS = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => "bm_" + n);
+    const TQ_MAX = 800;      // Telegram allows 1024 keys per student
+    const tqLocal = "neetpg_" + (tg?.initDataUnsafe?.user?.id || "me") + "_";
 
+    let mkSubjects = [];     // [{ subject, ids, days }] from the server plus typed topics
+    let mkStore = null;      // { rv: { key: Map(short id -> { stage, due }) }, bm: { key: Set(id) }, bq: [keys] }
+    let mkStoreLoading = null;
+    let mkTab = "due";
+    let mkView = 0;          // goes up on every screen change, so late replies are ignored
+
+    const dayNum = (ms = Date.now()) => Math.floor((ms + 19800000) / 86400000); // IST day
     const mkShort = (id) => String(id).slice(0, 8);
-    const mkSet = (subject) => {
-      const code = SUBJECT_CODES[subject] || "other";
-      return mkFixed[code] || (mkFixed[code] = new Set());
-    };
-    const mkIsFixed = (subject, id) => mkSet(subject).has(mkShort(id));
+    const mkCode = (subject) => SUBJECT_CODES[subject] || "other";
+    const isBank = (id) => String(id || "").length === 36;
+    const inDays = (n) => n <= 0 ? "Due" : n === 1 ? "Tomorrow" : `In ${n} days`;
 
     function mkCloud() {
       return tg?.CloudStorage && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
     }
-
-    async function mkLoadFixed() {
-      if (mkFixed) return;
-      const keys = [...Object.values(SUBJECT_CODES), "other"].map((c) => "fixed_" + c);
-      const read = await new Promise((done) => {
-        const cloud = mkCloud();
-        if (!cloud) return done(null);
-        setTimeout(() => done(null), 3000);
-        try { cloud.getItems(keys, (err, vals) => done(err ? null : vals)); } catch { done(null); }
-      });
-      const out = {};
-      keys.forEach((k) => {
-        const raw = read ? read[k] || "" : localStorage.getItem("neetpg_" + k) || "";
-        out[k.slice(6)] = new Set(raw.match(/.{8}/g) || []);
-      });
-      if (!mkFixed) mkFixed = out;
-    }
-
-    function mkMark(subject, id, fixed) {
-      const set = mkSet(subject);
-      if (fixed) set.add(mkShort(id)); else set.delete(mkShort(id));
-      const key = "fixed_" + (SUBJECT_CODES[subject] || "other");
-      const val = [...set].slice(-500).join(""); // Telegram allows 4096 characters per key
-      try { localStorage.setItem("neetpg_" + key, val); } catch {}
-      try { mkCloud()?.setItem(key, val, () => {}); } catch {}
-    }
-
-    /* Missed typed-topic questions. These are unranked and not in the question
-       bank, so each one is kept whole in the student's own Telegram cloud storage
-       under "tq_<subject code>_<time>", with a copy on this device. */
-    const TQ_MAX = 800; // Telegram allows 1024 keys per student
-    const tqLocal = "neetpg_" + (tg?.initDataUnsafe?.user?.id || "me") + "_";
 
     // Calls Telegram cloud storage; gives null if it is missing, fails or is slow.
     const tqCall = (method, ...args) => new Promise((done) => {
@@ -1485,16 +1514,100 @@
       try { cloud[method](...args, (err, val) => done(err ? null : val)); } catch { done(null); }
     });
 
-    // Every saved key, newest first
-    async function tqKeys() {
-      const local = Object.keys(localStorage).filter((k) => k.startsWith(tqLocal + "tq_")).map((k) => k.slice(tqLocal.length));
-      const cloud = ((await tqCall("getKeys")) || []).filter((k) => k.startsWith("tq_"));
+    // Reads many keys. If Telegram's cloud exists but does not answer, this fails
+    // rather than returning blanks, so a later save can't wipe the real data.
+    async function readKeys(keys, local = (k) => localStorage.getItem(tqLocal + k)) {
+      const out = {};
+      if (!mkCloud()) { keys.forEach((k) => { out[k] = local(k) || ""; }); return out; }
+      const parts = [];
+      for (let i = 0; i < keys.length; i += 50) parts.push(tqCall("getItems", keys.slice(i, i + 50)));
+      for (const got of await Promise.all(parts)) {
+        if (!got) throw new Error("Telegram did not return your saved data. Please try again.");
+        Object.assign(out, got);
+      }
+      return out;
+    }
+
+    function writeKey(key, val) {
+      try { localStorage.setItem(tqLocal + key, val); } catch {}
+      return tqCall("setItem", key, val);
+    }
+
+    // Four keys per subject, because Telegram allows 4096 characters in each one.
+    const rvKey = (subject, id) => `rv_${mkCode(subject)}_${parseInt(mkShort(id).slice(-1), 16) % 4}`;
+    const rvPack = (map) => [...map].slice(-340).map(([id, r]) => id + r.stage + r.due.toString(36).padStart(3, "0")).join("");
+    const rvUnpack = (raw) => new Map((String(raw || "").match(/.{12}/g) || [])
+      .map((s) => [s.slice(0, 8), { stage: Number(s[8]), due: parseInt(s.slice(9), 36) }]));
+
+    function loadStore() {
+      if (mkStore) return Promise.resolve(mkStore);
+      if (!mkStoreLoading) mkStoreLoading = readStore().then((s) => (mkStore = s)).finally(() => { mkStoreLoading = null; });
+      return mkStoreLoading;
+    }
+
+    async function readStore() {
+      const codes = [...Object.values(SUBJECT_CODES), "other"];
+      const rvKeys = codes.flatMap((c) => [0, 1, 2, 3].map((n) => `rv_${c}_${n}`));
+      const oldKeys = codes.map((c) => "fixed_" + c);
+      const [vals, old, keys] = await Promise.all([
+        readKeys([...rvKeys, ...BM_KEYS]),
+        readKeys(oldKeys, (k) => localStorage.getItem("neetpg_" + k)),
+        tqKeys(),
+      ]);
+      const s = { rv: {}, bm: {}, bq: keys.filter((k) => k.startsWith("bq_")) };
+      rvKeys.forEach((k) => { s.rv[k] = rvUnpack(vals[k]); });
+      BM_KEYS.forEach((k) => { s.bm[k] = new Set(String(vals[k] || "").match(/[0-9a-f]{32}/g) || []); });
+      // Mistakes marked "Fixed" before the schedule existed count as one good review.
+      // They come back 3 to 7 days from now, spread out so they don't all land together.
+      const changed = new Set();
+      let n = 0;
+      oldKeys.forEach((k) => (String(old[k] || "").match(/.{8}/g) || []).forEach((id) => {
+        const key = `rv_${k.slice(6)}_${parseInt(id.slice(-1), 16) % 4}`;
+        if (!s.rv[key] || s.rv[key].has(id)) return;
+        s.rv[key].set(id, { stage: 1, due: dayNum() + 3 + (n++ % 5) });
+        changed.add(key);
+      }));
+      changed.forEach((key) => writeKey(key, rvPack(s.rv[key])));
+      return s;
+    }
+
+    // Where one mistake stands. `day` is the day it was first answered wrong.
+    const rvGet = (subject, id, day) =>
+      mkStore.rv[rvKey(subject, id)].get(mkShort(id)) || { stage: 0, due: (day || 0) + RV_GAPS[0] };
+    const rvLeft = (r) => r.stage >= RV_DONE ? Infinity : r.due - dayNum();
+
+    // Records one review and says what happens next.
+    function rvAnswer(subject, id, day, ok) {
+      const r = rvGet(subject, id, day);
+      const left = rvLeft(r);
+      let next = null;
+      if (!ok) next = { stage: 0, due: dayNum() + RV_GAPS[0] };
+      else if (left <= 0) next = { stage: r.stage + 1, due: dayNum() + (RV_GAPS[r.stage + 1] || 0) };
+      if (next) {
+        const key = rvKey(subject, id), map = mkStore.rv[key];
+        map.delete(mkShort(id)); // re-adding puts it last, so the oldest go first if a key fills up
+        map.set(mkShort(id), next);
+        writeKey(key, rvPack(map));
+        paintDue();
+      }
+      if (!ok) return "Not yet. This one comes back tomorrow.";
+      if (!next) return r.stage >= RV_DONE ? "✓ Right. Still mastered." : `✓ Right. Its next review stays ${left === 1 ? "tomorrow" : `in ${left} days`}.`;
+      return next.stage >= RV_DONE ? "🏆 Mastered! You got it right at every review." : `✓ Right. It comes back in ${RV_GAPS[next.stage]} days.`;
+    }
+
+    /* Typed-topic questions and twists are unranked and not in the question bank,
+       so each one is kept whole: "tq_<subject code>_<time>" when missed, and
+       "bq_<subject code>_<time>" when bookmarked. */
+    async function tqKeys() { // every saved key, newest first
+      const mine = (k) => k.startsWith("tq_") || k.startsWith("bq_");
+      const local = Object.keys(localStorage).filter((k) => k.startsWith(tqLocal)).map((k) => k.slice(tqLocal.length)).filter(mine);
+      const cloud = ((await tqCall("getKeys")) || []).filter(mine);
       return [...new Set([...cloud, ...local])].sort((a, b) => b.slice(-8).localeCompare(a.slice(-8)));
     }
 
-    async function tqSave(subject, q, selected) {
+    async function tqStore(kind, subject, q, selected) {
       const code = SUBJECT_CODES[subject];
-      if (!code) return;
+      if (!code) return null;
       const id = Math.floor(Date.now() / 1000).toString(16).padStart(8, "0");
       const item = {
         topic: q.topic, vignette: q.vignette, options: q.options, answer: q.answerIdx,
@@ -1503,45 +1616,103 @@
       // Telegram allows 4096 characters per item, so shorten the notes on a very long one.
       if (JSON.stringify(item).length > 4096) item.distractors = [];
       if (JSON.stringify(item).length > 4096) item.explanation = String(item.explanation || "").slice(0, 800);
-      const key = `tq_${code}_${id}`;
-      const val = JSON.stringify(item);
-      try { localStorage.setItem(tqLocal + key, val); } catch {}
-      await tqCall("setItem", key, val);
-      const old = (await tqKeys()).slice(TQ_MAX);
+      const key = `${kind}_${code}_${id}`;
+      await writeKey(key, JSON.stringify(item));
+      return key;
+    }
+
+    async function tqSave(subject, q, selected) {
+      await tqStore("tq", subject, q, selected);
+      const old = (await tqKeys()).filter((k) => k.startsWith("tq_")).slice(TQ_MAX);
       if (old.length) {
         old.forEach((k) => localStorage.removeItem(tqLocal + k));
         await tqCall("removeItems", old);
       }
     }
 
-    // The saved questions for one subject, newest first
-    async function tqLoad(subject) {
-      const keys = (await tqKeys()).filter((k) => k.startsWith(`tq_${SUBJECT_CODES[subject]}_`));
+    const tqSubject = (key) => (Object.entries(SUBJECT_CODES).find(([, c]) => c === key.slice(3, -9)) || [])[0];
+
+    // The full questions behind some saved keys, in the same order
+    async function tqRead(keys) {
       const vals = {};
       keys.forEach((k) => { vals[k] = localStorage.getItem(tqLocal + k); });
       const missing = keys.filter((k) => !vals[k]);
-      for (let i = 0; i < missing.length; i += 50) {
-        const got = await tqCall("getItems", missing.slice(i, i + 50));
-        if (!got) throw new Error("Telegram did not return your saved questions. Please try again.");
-        Object.assign(vals, got);
-      }
+      if (missing.length) Object.assign(vals, await readKeys(missing));
       return keys.map((k) => {
-        try { return { ...JSON.parse(vals[k]), id: k.slice(-8) }; } catch { return null; }
+        try { return { ...JSON.parse(vals[k]), id: k.slice(-8), key: k, subject: tqSubject(k) }; } catch { return null; }
       }).filter(Boolean);
     }
 
     // Adds the typed-topic mistakes to the server's list of subjects
     function tqMerge(subjects, keys) {
-      const out = subjects.map((s) => ({ ...s, ids: [...s.ids] }));
-      keys.forEach((k) => {
-        const code = k.slice(3, -9);
-        const hit = Object.entries(SUBJECT_CODES).find(([, c]) => c === code);
-        if (!hit) return;
-        let row = out.find((s) => s.subject === hit[0]);
-        if (!row) out.push(row = { subject: hit[0], ids: [] });
+      const out = subjects.map((s) => ({
+        subject: s.subject, ids: [...s.ids],
+        days: s.ids.map((_, i) => s.days ? dayNum(Date.parse(s.days[i] + "T00:00:00Z")) : 0),
+      }));
+      keys.filter((k) => k.startsWith("tq_")).forEach((k) => {
+        const name = tqSubject(k);
+        if (!name) return;
+        let row = out.find((s) => s.subject === name);
+        if (!row) out.push(row = { subject: name, ids: [], days: [] });
         row.ids.push(k.slice(-8));
+        row.days.push(dayNum(parseInt(k.slice(-8), 16) * 1000));
       });
       return out;
+    }
+
+    // Bank questions in full, by id. The server only returns ones the student has answered.
+    async function bankRead(ids) {
+      const parts = [];
+      for (let i = 0; i < ids.length; i += 50) parts.push(api("/api/attempt?view=questions&ids=" + ids.slice(i, i + 50).join(",")));
+      return (await Promise.all(parts)).flatMap((p) => p.questions || []);
+    }
+
+    /* Bookmarks */
+    const bmKey = (id) => "bm_" + (parseInt(id.slice(-1), 16) % 8);
+    const bmId = (id) => String(id).replace(/-/g, "").toLowerCase();
+    const bmFull = (h) => [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
+    const bmAll = () => BM_KEYS.flatMap((k) => [...mkStore.bm[k]]);
+
+    // The Save button under an answered question. q.key is set once an unranked question is saved.
+    function addBookmark(host, q, subject, selected) {
+      if (!CLOUD || !host) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-secondary tap";
+      host.appendChild(b);
+      const saved = () => isBank(q.id) ? !!mkStore && mkStore.bm[bmKey(q.id)].has(bmId(q.id)) : !!q.bookmark;
+      const paint = () => { b.textContent = saved() ? "★ Saved" : "☆ Save this question"; };
+      paint();
+      loadStore().then(paint, () => {});
+      b.onclick = async () => {
+        haptic("light");
+        b.disabled = true;
+        try {
+          await loadStore();
+          if (isBank(q.id)) {
+            const set = mkStore.bm[bmKey(q.id)];
+            if (!set.delete(bmId(q.id))) {
+              if (bmAll().length >= BM_MAX) throw new Error(`Saved is full (${BM_MAX}). Remove some first.`);
+              set.add(bmId(q.id));
+            }
+            writeKey(bmKey(q.id), [...set].join(""));
+          } else if (q.bookmark) {
+            const key = q.bookmark;
+            q.bookmark = null;
+            mkStore.bq = mkStore.bq.filter((k) => k !== key);
+            localStorage.removeItem(tqLocal + key);
+            tqCall("removeItem", key);
+          } else {
+            if (mkStore.bq.length >= BQ_MAX) throw new Error(`Saved is full (${BQ_MAX} unranked questions). Remove some first.`);
+            q.bookmark = await tqStore("bq", subject, q, selected);
+            if (q.bookmark) mkStore.bq.unshift(q.bookmark);
+          }
+          paint();
+        } catch (e) {
+          b.textContent = e.message || "Could not save. Tap to retry";
+        }
+        b.disabled = false;
+      };
     }
 
     const mkMessage = (title, sub) => `
@@ -1559,56 +1730,125 @@
       window.scrollTo(0, 0);
     }
 
-    // Screen 1: every subject with mistakes
+    // The Mistakes / Saved switch at the top of the first screen
+    function mkHome(html) {
+      paneMistakes.innerHTML = `
+        <div class="seg glass">
+          <button id="mkTabDue" class="tap${mkTab === "due" ? " active" : ""}" type="button">Mistakes</button>
+          <button id="mkTabSaved" class="tap${mkTab === "saved" ? " active" : ""}" type="button">Saved</button>
+        </div>${html}`;
+      const go = (tab) => () => { haptic("light"); mkTab = tab; loadMistakes(); };
+      document.getElementById("mkTabDue").onclick = go("due");
+      document.getElementById("mkTabSaved").onclick = go("saved");
+    }
+
+    async function mkRefresh() {
+      const [j, typed] = await Promise.all([api("/api/attempt?view=mistakes"), tqKeys(), loadStore()]);
+      mkSubjects = tqMerge(j.subjects || [], typed);
+      paintDue();
+    }
+
+    // Every mistake that is due, longest overdue first
+    function mkDue() {
+      if (!mkStore) return [];
+      return mkSubjects.flatMap((s) => s.ids.map((id, i) => ({
+        id, subject: s.subject, day: s.days[i], left: rvLeft(rvGet(s.subject, id, s.days[i])),
+      }))).filter((x) => x.left <= 0).sort((a, b) => a.left - b.left);
+    }
+
+    // The number on the Mistakes button in the dock
+    function paintDue() {
+      const n = mkDue().length, badge = document.getElementById("dueBadge");
+      badge.hidden = !n;
+      badge.textContent = n > 99 ? "99+" : String(n);
+    }
+
+    // Screen 1: what is due, then every subject with mistakes
     async function loadMistakes() {
+      if (mkTab === "saved") return loadSaved();
       const view = ++mkView;
       if (!CLOUD) {
         paneMistakes.innerHTML = mkMessage("Open in Telegram", "Your mistakes are saved when you practise inside @Meowthassistant_bot.");
         return;
       }
-      if (!mkSubjects.length) paneMistakes.innerHTML = mkMessage("Loading your mistakes…", "");
-      else if (mkFixed) mkPaintSubjects();
+      if (mkSubjects.length && mkStore) mkPaintSubjects();
+      else mkHome(mkMessage("Loading your mistakes…", ""));
       try {
-        const [j, typed] = await Promise.all([api("/api/attempt?view=mistakes"), tqKeys(), mkLoadFixed()]);
-        if (view !== mkView) return;
-        mkSubjects = tqMerge(j.subjects || [], typed);
-        mkPaintSubjects();
+        await mkRefresh();
+        if (view === mkView) mkPaintSubjects();
       } catch (e) {
-        if (view === mkView) paneMistakes.innerHTML = mkMessage("Could not load your mistakes", e.message || "Please try again.");
+        if (view === mkView) mkHome(mkMessage("Could not load your mistakes", e.message || "Please try again."));
       }
     }
 
     function mkPaintSubjects() {
-      const rows = mkSubjects.map((s) => {
-        const fixed = s.ids.filter((id) => mkIsFixed(s.subject, id)).length;
-        return { subject: s.subject, total: s.ids.length, fixed, left: s.ids.length - fixed };
-      }).sort((a, b) => b.left - a.left || label(a.subject).localeCompare(label(b.subject)));
+      const rows = mkSubjects.filter((s) => s.ids.length).map((s) => {
+        const all = s.ids.map((id, i) => rvGet(s.subject, id, s.days[i]));
+        return {
+          subject: s.subject, total: all.length,
+          due: all.filter((r) => rvLeft(r) <= 0).length,
+          done: all.filter((r) => r.stage >= RV_DONE).length,
+          steps: all.reduce((n, r) => n + Math.min(r.stage, RV_DONE), 0),
+          next: Math.min(...all.map(rvLeft)),
+        };
+      }).sort((a, b) => b.due - a.due || a.next - b.next || label(a.subject).localeCompare(label(b.subject)));
 
       if (!rows.length) {
-        paneMistakes.innerHTML = mkMessage("No mistakes yet", "Questions you get wrong in Practice will collect here, sorted by subject.");
+        mkHome(mkMessage("No mistakes yet", "Questions you get wrong in Practice collect here and come back after 1, 3, 7 and 21 days."));
         return;
       }
-      const left = rows.reduce((n, r) => n + r.left, 0);
-      const fixed = rows.reduce((n, r) => n + r.fixed, 0);
-      paneMistakes.innerHTML = `
+      const due = rows.reduce((n, r) => n + r.due, 0);
+      const done = rows.reduce((n, r) => n + r.done, 0);
+      mkHome(`
         <div class="metrics" style="margin-bottom:14px;">
-          <div class="metric"><strong>${left}</strong><span>To review</span></div>
-          <div class="metric"><strong>${fixed}</strong><span>Fixed</span></div>
+          <div class="metric"><strong>${due}</strong><span>Due today</span></div>
+          <div class="metric"><strong>${done}</strong><span>Mastered</span></div>
         </div>
+        ${due ? `<button id="mkStartDue" class="btn-primary tap" type="button" style="margin-bottom:14px;">Review ${due > RV_ROUND ? `${RV_ROUND} of ${due}` : due} due</button>`
+          : mkMessage("Nothing due today", "Mistakes come back after 1, 3, 7 and 21 days.")}
+        <div id="mkErr" class="err"></div>
         <div class="card">${rows.map((r, i) => `
           <button class="mk-row" type="button" data-i="${i}">
             <span class="mk-main">
               <span class="row-label">${esc(label(r.subject))}</span>
-              <span class="row-sub">${r.fixed} of ${r.total} fixed</span>
-              <span class="xp-bar-bg" style="display:block;"><span class="xp-bar-fill" style="display:block;width:${Math.round((r.fixed / r.total) * 100)}%"></span></span>
+              <span class="row-sub">${r.done} of ${r.total} mastered</span>
+              <span class="xp-bar-bg" style="display:block;"><span class="xp-bar-fill" style="display:block;width:${Math.round((r.steps / (r.total * RV_DONE)) * 100)}%"></span></span>
             </span>
-            <span class="mk-tag${r.left ? "" : " fixed"}">${r.left ? r.left + " left" : "✓ Done"}</span>
+            <span class="mk-tag${r.due ? "" : " fixed"}">${r.due ? r.due + " due" : r.next === Infinity ? "✓ Done" : inDays(r.next)}</span>
           </button>`).join("")}
         </div>
-        <div class="disclaimer">Retries here don't change your score or rank.</div>`;
+        <div class="disclaimer">Reviews here don't change your score or rank.</div>`);
       paneMistakes.querySelectorAll(".mk-row").forEach((b) => {
         b.onclick = () => { haptic("light"); mkOpenSubject(rows[b.dataset.i].subject); };
       });
+      const start = document.getElementById("mkStartDue");
+      if (start) start.onclick = () => { haptic("light"); mkStartDue(start); };
+    }
+
+    // Reviews what is due across all subjects
+    async function mkStartDue(btn) {
+      const view = mkView;
+      btn.disabled = true;
+      btn.textContent = "Loading…";
+      try {
+        const picks = mkDue().slice(0, RV_ROUND);
+        const typed = await tqKeys();
+        const [bank, own] = await Promise.all([
+          bankRead(picks.filter((p) => isBank(p.id)).map((p) => p.id)),
+          tqRead(picks.filter((p) => !isBank(p.id)).map((p) => typed.find((k) => k === `tq_${SUBJECT_CODES[p.subject]}_${p.id}`)).filter(Boolean)),
+        ]);
+        if (view !== mkView) return;
+        const queue = picks.map((p) => {
+          const q = (isBank(p.id) ? bank : own).find((x) => x.id === p.id);
+          return q && { ...q, subject: p.subject, day: p.day };
+        }).filter(Boolean);
+        if (!queue.length) throw new Error("These questions could not be loaded. Please try again.");
+        mkAsk({ back: loadMistakes, backLabel: "Mistakes", review: true }, queue, 0, 0);
+      } catch (e) {
+        if (view !== mkView) return;
+        mkPaintSubjects();
+        document.getElementById("mkErr").textContent = e.message || "Please try again.";
+      }
     }
 
     // Screen 2: the mistakes in one subject
@@ -1617,11 +1857,14 @@
       paneMistakes.innerHTML = mkMessage("Loading " + label(subject) + "…", "");
       mkBack("All subjects", loadMistakes);
       try {
-        const [j, typed] = await Promise.all([
+        const typed = (await tqKeys()).filter((k) => k.startsWith(`tq_${SUBJECT_CODES[subject]}_`));
+        const [j, own] = await Promise.all([
           api("/api/attempt?view=mistakes&subject=" + encodeURIComponent(subject)),
-          tqLoad(subject),
+          tqRead(typed),
         ]);
-        if (view === mkView) mkPaintList(subject, [...typed, ...(j.questions || [])]);
+        const row = mkSubjects.find((s) => s.subject === subject) || { ids: [], days: [] };
+        const qs = [...own, ...(j.questions || [])].map((q) => ({ ...q, subject, day: row.days[row.ids.indexOf(q.id)] || 0 }));
+        if (view === mkView) mkPaintList(subject, qs);
       } catch (e) {
         if (view !== mkView) return;
         paneMistakes.innerHTML = mkMessage("Could not load this subject", e.message || "Please try again.");
@@ -1629,48 +1872,89 @@
       }
     }
 
+    const mkListRow = (q, i, tag, good) => `
+      <button class="mk-row" type="button" data-i="${i}">
+        <span class="mk-main">
+          <span class="row-label">${esc(q.topic || label(q.subject))}</span>
+          <span class="mk-snip">${esc(q.vignette)}</span>
+        </span>
+        <span class="mk-tag${good ? " fixed" : ""}">${esc(tag)}</span>
+      </button>`;
+
     function mkPaintList(subject, qs) {
       mkView++;
-      const todo = qs.filter((q) => !mkIsFixed(subject, q.id));
-      const list = [...todo, ...qs.filter((q) => mkIsFixed(subject, q.id))];
+      const left = (q) => rvLeft(rvGet(subject, q.id, q.day));
+      const list = [...qs].sort((a, b) => { const x = left(a), y = left(b); return x === y ? 0 : x - y; });
+      const due = list.filter((q) => left(q) <= 0);
+      const done = list.filter((q) => left(q) === Infinity).length;
       paneMistakes.innerHTML = `
         <div class="card card-pad">
           <div class="eyebrow">${esc(label(subject))}</div>
-          <p class="vignette">${todo.length ? `${todo.length} to review · ${qs.length - todo.length} fixed` : "All fixed. Go again to keep them fresh."}</p>
-          <button id="mkStart" class="btn-primary tap" type="button">${todo.length ? "Review " + todo.length : "Practise again"}</button>
+          <p class="vignette">${due.length} due today · ${done} of ${qs.length} mastered</p>
+          ${due.length ? `<button id="mkStart" class="btn-primary tap" type="button">Review ${due.length} due</button>` : ""}
+          ${qs.length > due.length ? `<button id="mkAll" class="btn-secondary tap" type="button">Practise all ${qs.length} now</button>` : ""}
         </div>
         <div class="card">${list.map((q, i) => {
-          const fixed = mkIsFixed(subject, q.id);
-          return `
-          <button class="mk-row" type="button" data-i="${i}">
-            <span class="mk-main">
-              <span class="row-label">${esc(q.topic || label(subject))}</span>
-              <span class="mk-snip">${esc(q.vignette)}</span>
-            </span>
-            <span class="mk-tag${fixed ? " fixed" : ""}">${fixed ? "✓ Fixed" : "Review"}</span>
-          </button>`;
+          const n = left(q);
+          return mkListRow(q, i, n === Infinity ? "✓ Mastered" : inDays(n), n > 0);
         }).join("")}</div>`;
       mkBack("All subjects", loadMistakes);
-      const start = document.getElementById("mkStart");
-      start.disabled = !qs.length;
-      start.onclick = () => { haptic("light"); mkAsk(subject, qs, todo.length ? todo : qs, 0, 0); };
+      const ctx = { back: () => mkPaintList(subject, qs), backLabel: label(subject), review: true };
+      const on = (id, queue) => {
+        const b = document.getElementById(id);
+        if (b) b.onclick = () => { haptic("light"); mkAsk(ctx, queue, 0, 0); };
+      };
+      on("mkStart", due);
+      on("mkAll", list);
       paneMistakes.querySelectorAll(".mk-row").forEach((b) => {
-        b.onclick = () => { haptic("light"); mkAsk(subject, qs, [list[b.dataset.i]], 0, 0); };
+        b.onclick = () => { haptic("light"); mkAsk(ctx, [list[b.dataset.i]], 0, 0); };
       });
     }
 
-    // Screen 3: retry the questions one by one
-    function mkAsk(subject, qs, queue, at, right) {
+    // The Saved tab: every bookmarked question, grouped by subject
+    async function loadSaved() {
+      const view = ++mkView;
+      if (!CLOUD) {
+        mkHome(mkMessage("Open in Telegram", "Your saved questions are kept when you practise inside @Meowthassistant_bot."));
+        return;
+      }
+      mkHome(mkMessage("Loading your saved questions…", ""));
+      try {
+        await loadStore();
+        const [bank, own] = await Promise.all([bankRead(bmAll().map(bmFull)), tqRead(mkStore.bq)]);
+        if (view !== mkView) return;
+        const qs = [...own.map((q) => ({ ...q, answerIdx: q.answer, bookmark: q.key })), ...bank]
+          .sort((a, b) => label(a.subject).localeCompare(label(b.subject)));
+        if (!qs.length) {
+          mkHome(mkMessage("Nothing saved yet", "Tap ☆ Save this question after answering, for lucky guesses or anything worth another look."));
+          return;
+        }
+        mkHome(`
+          <button id="mkSavedAll" class="btn-primary tap" type="button" style="margin-bottom:14px;">Practise ${qs.length} saved</button>
+          <div class="card">${qs.map((q, i) => mkListRow(q, i, label(q.subject), true)).join("")}</div>
+          <div class="disclaimer">To remove one, open it, answer it and tap ★ Saved.</div>`);
+        const ctx = { back: loadMistakes, backLabel: "Saved", review: false };
+        document.getElementById("mkSavedAll").onclick = () => { haptic("light"); mkAsk(ctx, qs, 0, 0); };
+        paneMistakes.querySelectorAll(".mk-row").forEach((b) => {
+          b.onclick = () => { haptic("light"); mkAsk(ctx, [qs[b.dataset.i]], 0, 0); };
+        });
+      } catch (e) {
+        if (view === mkView) mkHome(mkMessage("Could not load your saved questions", e.message || "Please try again."));
+      }
+    }
+
+    // Screen 3: answer the questions one by one. ctx.review moves the 1-3-7-21 schedule.
+    function mkAsk(ctx, queue, at, right) {
+      mkView++;
       const q = queue[at];
-      const back = () => mkPaintList(subject, qs);
       paneMistakes.innerHTML = `
         <article class="card card-pad">
-          <div class="eyebrow">${esc(label(subject))} · ${at + 1} of ${queue.length}</div>
+          <div class="eyebrow">${esc(label(q.subject))} · ${at + 1} of ${queue.length}</div>
           <p class="vignette">${esc(q.vignette)}</p>
           <div id="mkChoices"></div>
           <div id="mkExp"></div>
         </article>`;
-      mkBack(label(subject), back);
+      mkBack(ctx.backLabel, ctx.back);
 
       const box = document.getElementById("mkChoices");
       let done = false;
@@ -1683,7 +1967,7 @@
           if (done) return;
           done = true;
           const ok = i === q.answer;
-          mkMark(subject, q.id, ok);
+          const verdict = ctx.review ? rvAnswer(q.subject, q.id, q.day, ok) : ok ? "✓ Right." : "Not this time.";
           try { tg?.HapticFeedback?.notificationOccurred?.(ok ? "success" : "warning"); } catch {}
           box.querySelectorAll(".choice").forEach((el, k) => {
             if (k === q.answer) el.classList.add("correct");
@@ -1696,18 +1980,20 @@
           const score = right + (ok ? 1 : 0);
           document.getElementById("mkExp").innerHTML = `
             <div class="notes">
-              <div><strong>${ok ? "✓ Fixed!" : "Not yet. This one stays on your list."}</strong></div>
+              <div><strong>${verdict}</strong></div>
               <div class="row-sub">Answer: ${LETTERS[q.answer]} · First time you chose ${LETTERS[q.selected] || "—"}</div>
               <p style="margin:8px 0;">${esc(q.explanation)}</p>
               ${dList ? `<div style="color:var(--text-secondary);">Distractors:${dList}</div>` : ""}
               ${q.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(q.pearl)}</div>` : ""}
               ${last && queue.length > 1 ? `<p style="margin:14px 0 0;"><strong>Round complete: ${score} of ${queue.length} correct.</strong></p>` : ""}
-              <button id="mkNext" class="btn-secondary tap" type="button">${last ? "Back to " + esc(label(subject)) : "Next Mistake"}</button>
+              <div id="mkSave"></div>
+              <button id="mkNext" class="btn-secondary tap" type="button">${last ? "Back to " + esc(ctx.backLabel) : "Next question"}</button>
             </div>`;
+          if (isBank(q.id) || q.bookmark) addBookmark(document.getElementById("mkSave"), q, q.subject, q.selected);
           addReport(document.querySelector("#mkExp .notes"), q.id);
           document.getElementById("mkNext").onclick = () => {
             haptic("light");
-            if (last) back(); else mkAsk(subject, qs, queue, at + 1, score);
+            if (last) ctx.back(); else mkAsk(ctx, queue, at + 1, score);
           };
         };
         box.appendChild(btn);
@@ -1719,6 +2005,7 @@
     paintChallenge();
     paintStats();
      loadQuests();
+    if (CLOUD) setTimeout(() => { mkRefresh().catch(() => {}); }, 1200); // number of reviews due, on the dock
   </script>
 </body>
 </html>
