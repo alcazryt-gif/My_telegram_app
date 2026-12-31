@@ -504,6 +504,43 @@
     .quest-card.done .quest-reward { color: var(--ok); }
     .quest-prog { font-size: 11px; color: var(--text-secondary); margin-top: 6px; display: block; }
 
+    /* Challenge Mode */
+    .btn-challenge {
+      width: 100%;
+      height: 46px;
+      border: none;
+      border-radius: 9999px;
+      background: var(--bad);
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 14px;
+    }
+    .challenge-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 10px 12px 16px;
+      margin-bottom: 14px;
+      border-radius: 18px;
+      border: 1px solid var(--bad);
+      background: var(--bad-tint);
+      animation: challengeGlow 1.8s ease-in-out infinite alternate;
+    }
+    .challenge-banner[hidden] { display: none; }
+    .challenge-text { flex: 1; min-width: 0; }
+    .challenge-title { display: block; font-size: 16px; font-weight: 700; color: var(--bad); }
+    .challenge-sub { display: block; font-size: 12px; color: var(--text-secondary); }
+    @keyframes challengeGlow {
+      from { box-shadow: 0 0 6px rgba(255, 59, 48, 0.25); }
+      to { box-shadow: 0 0 22px rgba(255, 59, 48, 0.65); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .challenge-banner { animation: none; box-shadow: 0 0 16px rgba(255, 59, 48, 0.5); }
+    }
+
   </style>
 </head>
 <body>
@@ -518,6 +555,14 @@
 
     <!-- PRACTICE -->
     <main id="panePractice">
+      <div id="challengeBanner" class="challenge-banner" hidden>
+        <div class="challenge-text">
+          <span class="challenge-title" id="challengeTitle"></span>
+          <span class="challenge-sub" id="challengeSub"></span>
+        </div>
+        <button id="challengeExit" class="icon-btn tap" type="button" aria-label="Leave challenge">✕</button>
+      </div>
+
       <div class="seg glass">
         <button id="mMcq" class="active tap" type="button">Case MCQ</button>
         <button id="mDoubt" class="tap" type="button">Doubt</button>
@@ -768,6 +813,61 @@
     }
 
 
+    /* --- Challenge Mode --- */
+    const BOT_LINK = "https://t.me/Meowthassistant_bot";
+    // Short link codes: Telegram only allows A-Z a-z 0-9 _ - in start_param.
+    const SUBJECT_CODES = {
+      "Anatomy": "anat", "Physiology": "physio", "Biochemistry": "biochem",
+      "Pathology": "patho", "Pharmacology": "pharma", "Microbiology": "micro",
+      "Forensic Medicine": "fmt", "PSM": "psm",
+      "ENT": "ent", "Ophthalmology": "ophthal", "Medicine": "med",
+      "Surgery": "surg", "Obstetrics & Gynaecology": "obg", "Pediatrics": "peds",
+      "Orthopedics": "ortho", "Psychiatry": "psych", "Dermatology": "derm",
+      "Anesthesia": "anes", "Radiology": "radio",
+    };
+
+    // "challenge_24_obg" -> { score: 24, subject: "Obstetrics & Gynaecology" }, or null
+    function readChallenge() {
+      const raw = tg?.initDataUnsafe?.start_param
+        || new URLSearchParams(location.search).get("tgWebAppStartParam") || "";
+      const m = /^challenge_(-?\d{1,5})_([a-z]+)$/.exec(raw);
+      if (!m) return null;
+      const hit = Object.entries(SUBJECT_CODES).find(([, code]) => code === m[2]);
+      return hit ? { score: Number(m[1]), subject: hit[0] } : null;
+    }
+    let challenge = readChallenge();
+
+    // Today's verified score, or this device's tally if there is no verified score yet.
+    function myScoreToday() {
+      if (cloudToday && (!cloudToday.day || cloudToday.day === istDay())) return Number(cloudToday.score) || 0;
+      return stats.correct * 4 - (stats.solved - stats.correct);
+    }
+
+    function shareChallenge(subject) {
+      const score = myScoreToday();
+      const link = `${BOT_LINK}?startapp=challenge_${score}_${SUBJECT_CODES[subject]}`;
+      const text = `⚔ I'm on ${score} pts in NEET PG practice today. Can you beat me in ${label(subject)}?`;
+      const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+      if (tg?.openTelegramLink) tg.openTelegramLink(url);
+      else window.open(url, "_blank");
+    }
+
+    function paintChallenge() {
+      document.getElementById("challengeBanner").hidden = !challenge;
+      groupBar.style.display = challenge ? "none" : "";
+      subjectSel.disabled = !!challenge;
+      if (!challenge) return;
+      document.getElementById("challengeTitle").textContent = `⚔ CHALLENGE: Beat ${challenge.score} pts`;
+      document.getElementById("challengeSub").textContent = `Subject locked: ${label(challenge.subject)}`;
+      subjectSel.value = challenge.subject;
+    }
+
+    document.getElementById("challengeExit").onclick = () => {
+      haptic("light");
+      challenge = null;
+      paintChallenge();
+    };
+
     let stats = (() => {
       try {
         const d = JSON.parse(localStorage.getItem("neetpg_stats") || "{}");
@@ -961,15 +1061,25 @@
         ? res.distractors.map((t, k) => `<div>• ${LETTERS[wrong[k]]}: ${esc(t)}</div>`).join("")
         : esc(res.distractors || "");
 
+      const chSubject = [res.subject, mcqData.subject, subjectSel.value].find((n) => SUBJECT_CODES[n]);
+      const canChallenge = res.correct && chSubject;
+
       document.getElementById("exp").innerHTML = `
         <div class="notes">
           <div><strong>Answer: ${LETTERS[res.answer] || ""}</strong>${res.alreadyAttempted ? ' <span style="color:var(--text-secondary);">(first attempt already counted)</span>' : ""}</div>
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
+          ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
       `;
+      if (canChallenge) {
+        document.getElementById("challengeBtn").onclick = () => {
+          haptic("medium");
+          shareChallenge(chSubject);
+        };
+      }
       document.getElementById("nextBtn").onclick = () => {
         haptic("light");
         goBtn.click();
@@ -1131,6 +1241,7 @@
 
     paintGroups();
     paintSubjects();
+    paintChallenge();
     paintStats();
      loadQuests();
   </script>
