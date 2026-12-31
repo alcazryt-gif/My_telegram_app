@@ -403,7 +403,7 @@
       margin: 0 auto;
       pointer-events: auto;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       padding: 5px;
       border-radius: 9999px;
     }
@@ -540,6 +540,54 @@
     @media (prefers-reduced-motion: reduce) {
       .challenge-banner { animation: none; box-shadow: 0 0 16px rgba(255, 59, 48, 0.5); }
     }
+    /* Mistakes tab */
+    .mk-row {
+      width: 100%;
+      border: none;
+      border-bottom: 1px solid var(--border-hairline);
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      cursor: pointer;
+    }
+    .mk-row:last-child { border-bottom: none; }
+    .mk-main { flex: 1; min-width: 0; }
+    .mk-main .row-label { display: block; }
+    .mk-main .xp-bar-bg { margin-top: 8px; }
+    .mk-snip {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .mk-tag {
+      flex: 0 0 auto;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: var(--bad-tint);
+      color: var(--bad);
+    }
+    .mk-tag.fixed { background: var(--ok-tint); color: var(--ok); }
+    .mk-back {
+      border: none;
+      background: transparent;
+      color: var(--accent-primary);
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 8px 4px;
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
 
   </style>
 </head>
@@ -609,6 +657,9 @@
       <div class="card" id="boardList"></div>
     </section>
 
+    <!-- MISTAKES -->
+    <section id="paneMistakes" style="display:none;"></section>
+
     <!-- PROFILE -->
     <section id="paneProfile" style="display:none;">
       <div class="card card-pad">
@@ -632,6 +683,10 @@
       <button id="dPractice" class="active tap" type="button">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         Practice
+      </button>
+      <button id="dMistakes" class="tap" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/></svg>
+        Mistakes
       </button>
       <button id="dBoard" class="tap" type="button">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
@@ -911,6 +966,8 @@
     const dPractice = document.getElementById("dPractice");
     const dBoard = document.getElementById("dBoard");
     const dProfile = document.getElementById("dProfile");
+    const paneMistakes = document.getElementById("paneMistakes");
+    const dMistakes = document.getElementById("dMistakes");
 
     const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -955,9 +1012,12 @@
       panePractice.style.display = name === "practice" ? "block" : "none";
       paneBoard.style.display = name === "board" ? "block" : "none";
       paneProfile.style.display = name === "profile" ? "block" : "none";
+      paneMistakes.style.display = name === "mistakes" ? "block" : "none";
       dPractice.classList.toggle("active", name === "practice");
       dBoard.classList.toggle("active", name === "board");
       dProfile.classList.toggle("active", name === "profile");
+      dMistakes.classList.toggle("active", name === "mistakes");
+      if (name === "mistakes") loadMistakes();
       if (name === "board") loadBoard();
       if (name === "profile") loadProfile();
     }
@@ -965,6 +1025,7 @@
     dPractice.onclick = () => switchPane("practice");
     dBoard.onclick = () => switchPane("board");
     dProfile.onclick = () => switchPane("profile");
+    dMistakes.onclick = () => switchPane("mistakes");
 
     revBtn.onclick = () => {
       haptic("light");
@@ -1058,7 +1119,7 @@
          updateQuests(res.correct);
       try { tg?.HapticFeedback?.notificationOccurred?.(res.correct ? "success" : "warning"); } catch {}
 
-      document.querySelectorAll(".choice").forEach((el, k) => {
+      paneResult.querySelectorAll(".choice").forEach((el, k) => {
         if (k === res.answer) el.classList.add("correct");
         else if (k === i) el.classList.add("wrong");
       });
@@ -1077,6 +1138,7 @@
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
+          ${!res.correct && mcqData.source === "bank" ? '<div class="row-sub" style="margin-top:12px;">Saved to your Mistakes tab for review.</div>' : ""}
           ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
@@ -1244,6 +1306,217 @@
       } catch (e) {
         pRows.innerHTML = `<div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--bad);">${esc(e.message || "Offline")}</span></div>`;
       }
+    }
+
+    /* ---------- MISTAKES ----------
+       The server lists every wrong first attempt. Retrying here never touches
+       the leaderboard. Which mistakes are fixed is kept in Telegram's own cloud
+       storage (synced across the student's devices), with a copy on the device. */
+    let mkSubjects = [];    // [{ subject, ids }] from the server
+    let mkFixed = null;     // { subject code: Set of short question ids }
+    let mkView = 0;         // goes up on every screen change, so late replies are ignored
+
+    const mkShort = (id) => String(id).slice(0, 8);
+    const mkSet = (subject) => {
+      const code = SUBJECT_CODES[subject] || "other";
+      return mkFixed[code] || (mkFixed[code] = new Set());
+    };
+    const mkIsFixed = (subject, id) => mkSet(subject).has(mkShort(id));
+
+    function mkCloud() {
+      return tg?.CloudStorage && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
+    }
+
+    async function mkLoadFixed() {
+      if (mkFixed) return;
+      const keys = [...Object.values(SUBJECT_CODES), "other"].map((c) => "fixed_" + c);
+      const read = await new Promise((done) => {
+        const cloud = mkCloud();
+        if (!cloud) return done(null);
+        setTimeout(() => done(null), 3000);
+        try { cloud.getItems(keys, (err, vals) => done(err ? null : vals)); } catch { done(null); }
+      });
+      const out = {};
+      keys.forEach((k) => {
+        const raw = read ? read[k] || "" : localStorage.getItem("neetpg_" + k) || "";
+        out[k.slice(6)] = new Set(raw.match(/.{8}/g) || []);
+      });
+      if (!mkFixed) mkFixed = out;
+    }
+
+    function mkMark(subject, id, fixed) {
+      const set = mkSet(subject);
+      if (fixed) set.add(mkShort(id)); else set.delete(mkShort(id));
+      const key = "fixed_" + (SUBJECT_CODES[subject] || "other");
+      const val = [...set].slice(-500).join(""); // Telegram allows 4096 characters per key
+      try { localStorage.setItem("neetpg_" + key, val); } catch {}
+      try { mkCloud()?.setItem(key, val, () => {}); } catch {}
+    }
+
+    const mkMessage = (title, sub) => `
+      <div class="card"><div class="list-row"><div>
+        <span class="row-label">${esc(title)}</span><span class="row-sub">${esc(sub)}</span>
+      </div></div></div>`;
+
+    function mkBack(text, go) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "mk-back tap";
+      b.textContent = "‹ " + text;
+      b.onclick = () => { haptic("light"); go(); };
+      paneMistakes.prepend(b);
+      window.scrollTo(0, 0);
+    }
+
+    // Screen 1: every subject with mistakes
+    async function loadMistakes() {
+      const view = ++mkView;
+      if (!CLOUD) {
+        paneMistakes.innerHTML = mkMessage("Open in Telegram", "Your mistakes are saved when you practise inside @Meowthassistant_bot.");
+        return;
+      }
+      if (!mkSubjects.length) paneMistakes.innerHTML = mkMessage("Loading your mistakes…", "");
+      else if (mkFixed) mkPaintSubjects();
+      try {
+        const [j] = await Promise.all([api("/api/attempt?view=mistakes"), mkLoadFixed()]);
+        if (view !== mkView) return;
+        mkSubjects = j.subjects || [];
+        mkPaintSubjects();
+      } catch (e) {
+        if (view === mkView) paneMistakes.innerHTML = mkMessage("Could not load your mistakes", e.message || "Please try again.");
+      }
+    }
+
+    function mkPaintSubjects() {
+      const rows = mkSubjects.map((s) => {
+        const fixed = s.ids.filter((id) => mkIsFixed(s.subject, id)).length;
+        return { subject: s.subject, total: s.ids.length, fixed, left: s.ids.length - fixed };
+      }).sort((a, b) => b.left - a.left || label(a.subject).localeCompare(label(b.subject)));
+
+      if (!rows.length) {
+        paneMistakes.innerHTML = mkMessage("No mistakes yet", "Questions you get wrong in Practice will collect here, sorted by subject.");
+        return;
+      }
+      const left = rows.reduce((n, r) => n + r.left, 0);
+      const fixed = rows.reduce((n, r) => n + r.fixed, 0);
+      paneMistakes.innerHTML = `
+        <div class="metrics" style="margin-bottom:14px;">
+          <div class="metric"><strong>${left}</strong><span>To review</span></div>
+          <div class="metric"><strong>${fixed}</strong><span>Fixed</span></div>
+        </div>
+        <div class="card">${rows.map((r, i) => `
+          <button class="mk-row" type="button" data-i="${i}">
+            <span class="mk-main">
+              <span class="row-label">${esc(label(r.subject))}</span>
+              <span class="row-sub">${r.fixed} of ${r.total} fixed</span>
+              <span class="xp-bar-bg" style="display:block;"><span class="xp-bar-fill" style="display:block;width:${Math.round((r.fixed / r.total) * 100)}%"></span></span>
+            </span>
+            <span class="mk-tag${r.left ? "" : " fixed"}">${r.left ? r.left + " left" : "✓ Done"}</span>
+          </button>`).join("")}
+        </div>
+        <div class="disclaimer">Retries here don't change your score or rank.</div>`;
+      paneMistakes.querySelectorAll(".mk-row").forEach((b) => {
+        b.onclick = () => { haptic("light"); mkOpenSubject(rows[b.dataset.i].subject); };
+      });
+    }
+
+    // Screen 2: the mistakes in one subject
+    async function mkOpenSubject(subject) {
+      const view = ++mkView;
+      paneMistakes.innerHTML = mkMessage("Loading " + label(subject) + "…", "");
+      mkBack("All subjects", loadMistakes);
+      try {
+        const j = await api("/api/attempt?view=mistakes&subject=" + encodeURIComponent(subject));
+        if (view === mkView) mkPaintList(subject, j.questions || []);
+      } catch (e) {
+        if (view !== mkView) return;
+        paneMistakes.innerHTML = mkMessage("Could not load this subject", e.message || "Please try again.");
+        mkBack("All subjects", loadMistakes);
+      }
+    }
+
+    function mkPaintList(subject, qs) {
+      mkView++;
+      const todo = qs.filter((q) => !mkIsFixed(subject, q.id));
+      const list = [...todo, ...qs.filter((q) => mkIsFixed(subject, q.id))];
+      paneMistakes.innerHTML = `
+        <div class="card card-pad">
+          <div class="eyebrow">${esc(label(subject))}</div>
+          <p class="vignette">${todo.length ? `${todo.length} to review · ${qs.length - todo.length} fixed` : "All fixed. Go again to keep them fresh."}</p>
+          <button id="mkStart" class="btn-primary tap" type="button">${todo.length ? "Review " + todo.length : "Practise again"}</button>
+        </div>
+        <div class="card">${list.map((q, i) => {
+          const fixed = mkIsFixed(subject, q.id);
+          return `
+          <button class="mk-row" type="button" data-i="${i}">
+            <span class="mk-main">
+              <span class="row-label">${esc(q.topic || label(subject))}</span>
+              <span class="mk-snip">${esc(q.vignette)}</span>
+            </span>
+            <span class="mk-tag${fixed ? " fixed" : ""}">${fixed ? "✓ Fixed" : "Review"}</span>
+          </button>`;
+        }).join("")}</div>`;
+      mkBack("All subjects", loadMistakes);
+      const start = document.getElementById("mkStart");
+      start.disabled = !qs.length;
+      start.onclick = () => { haptic("light"); mkAsk(subject, qs, todo.length ? todo : qs, 0, 0); };
+      paneMistakes.querySelectorAll(".mk-row").forEach((b) => {
+        b.onclick = () => { haptic("light"); mkAsk(subject, qs, [list[b.dataset.i]], 0, 0); };
+      });
+    }
+
+    // Screen 3: retry the questions one by one
+    function mkAsk(subject, qs, queue, at, right) {
+      const q = queue[at];
+      const back = () => mkPaintList(subject, qs);
+      paneMistakes.innerHTML = `
+        <article class="card card-pad">
+          <div class="eyebrow">${esc(label(subject))} · ${at + 1} of ${queue.length}</div>
+          <p class="vignette">${esc(q.vignette)}</p>
+          <div id="mkChoices"></div>
+          <div id="mkExp"></div>
+        </article>`;
+      mkBack(label(subject), back);
+
+      const box = document.getElementById("mkChoices");
+      let done = false;
+      (q.options || []).forEach((raw, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "choice tap";
+        btn.innerHTML = `<span class="badge">${LETTERS[i]}</span><span>${esc(String(raw || "").replace(/^[A-D][\).]\s*/i, ""))}</span>`;
+        btn.onclick = () => {
+          if (done) return;
+          done = true;
+          const ok = i === q.answer;
+          mkMark(subject, q.id, ok);
+          try { tg?.HapticFeedback?.notificationOccurred?.(ok ? "success" : "warning"); } catch {}
+          box.querySelectorAll(".choice").forEach((el, k) => {
+            if (k === q.answer) el.classList.add("correct");
+            else if (k === i) el.classList.add("wrong");
+          });
+          const wrong = [0, 1, 2, 3].filter((k) => k !== q.answer);
+          const dList = (Array.isArray(q.distractors) ? q.distractors : [])
+            .map((t, k) => `<div>• ${LETTERS[wrong[k]]}: ${esc(t)}</div>`).join("");
+          const last = at + 1 >= queue.length;
+          const score = right + (ok ? 1 : 0);
+          document.getElementById("mkExp").innerHTML = `
+            <div class="notes">
+              <div><strong>${ok ? "✓ Fixed!" : "Not yet. This one stays on your list."}</strong></div>
+              <div class="row-sub">Answer: ${LETTERS[q.answer]} · First time you chose ${LETTERS[q.selected] || "—"}</div>
+              <p style="margin:8px 0;">${esc(q.explanation)}</p>
+              ${dList ? `<div style="color:var(--text-secondary);">Distractors:${dList}</div>` : ""}
+              ${q.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(q.pearl)}</div>` : ""}
+              ${last && queue.length > 1 ? `<p style="margin:14px 0 0;"><strong>Round complete: ${score} of ${queue.length} correct.</strong></p>` : ""}
+              <button id="mkNext" class="btn-secondary tap" type="button">${last ? "Back to " + esc(label(subject)) : "Next Mistake"}</button>
+            </div>`;
+          document.getElementById("mkNext").onclick = () => {
+            haptic("light");
+            if (last) back(); else mkAsk(subject, qs, queue, at + 1, score);
+          };
+        };
+        box.appendChild(btn);
+      });
     }
 
     paintGroups();
