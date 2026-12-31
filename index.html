@@ -505,6 +505,28 @@
     .quest-prog { font-size: 11px; color: var(--text-secondary); margin-top: 6px; display: block; }
 
     /* Challenge Mode */
+    .twist-note {
+      background: var(--accent-tint);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .report-link {
+      display: block;
+      width: 100%;
+      margin-top: 10px;
+      padding: 10px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .report-box { margin-top: 12px; }
+    .report-box .pill { display: block; width: 100%; margin-top: 8px; padding: 11px 14px; text-align: left; }
     .btn-challenge {
       width: 100%;
       height: 46px;
@@ -773,6 +795,7 @@
       ["Anesthesia", "Clinical"], ["Radiology", "Clinical"],
     ];
     const DISPLAY = {
+      "mixed": "Mixed (all subjects)",
       "PSM": "Community Medicine (PSM)",
       "Medicine": "General Medicine",
       "Surgery": "General Surgery",
@@ -1027,7 +1050,8 @@
 
     function paintSubjects() {
       const prev = subjectSel.value;
-      const rows = group === "All" ? SUBJECTS : SUBJECTS.filter(([, g]) => g === group);
+      let rows = group === "All" ? SUBJECTS : SUBJECTS.filter(([, g]) => g === group);
+      if (group === "All") rows = [["mixed"], ...rows];
       subjectSel.innerHTML = rows.map(([n]) => `<option value="${esc(n)}">${esc(label(n))}</option>`).join("");
       if (rows.some(([n]) => n === prev)) subjectSel.value = prev;
     }
@@ -1083,17 +1107,71 @@
       paneResult.innerHTML = "";
     };
 
+    // "Report a problem" under an answered bank question (Practice and Mistakes)
+    const REPORT_REASONS = [
+      ["wrong_answer", "The marked answer is wrong"],
+      ["two_answers", "Unclear, or more than one right answer"],
+      ["outdated", "Outdated guideline or fact"],
+      ["typo", "Spelling or wording mistake"],
+    ];
+    function addReport(host, questionId) {
+      if (!CLOUD || !host || String(questionId || "").length !== 36) return;
+      const box = document.createElement("div");
+      host.appendChild(box);
+      const say = (text) => { box.innerHTML = `<div class="report-box row-sub">${esc(text)}</div>`; };
+      box.innerHTML = '<button class="report-link tap" type="button">⚑ Report a problem</button>';
+      box.firstChild.onclick = () => {
+        haptic("light");
+        box.innerHTML = `<div class="report-box"><strong>What's wrong with this question?</strong>${
+          REPORT_REASONS.map(([k, t]) => `<button class="pill tap" type="button" data-k="${k}">${t}</button>`).join("")}</div>`;
+        box.querySelectorAll(".pill").forEach((b) => {
+          b.onclick = async () => {
+            haptic("light");
+            say("Checking this question again…");
+            try {
+              const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ mode: "report", questionId, reason: b.dataset.k }) });
+              say(r.retired
+                ? `Good catch. This question has been removed for everyone.${r.note ? " " + r.note : ""}`
+                : `Thanks, your report is saved.${r.note ? " Second check: " + r.note : ""} If more students report it, it will be removed.`);
+            } catch (e) {
+              say(e.message || "Could not send the report.");
+            }
+          };
+        });
+      };
+    }
+
+    async function twistCase(source, btn) {
+      const from = mcqData;
+      btn.disabled = true;
+      btn.textContent = "Changing one clue…";
+      errEl.textContent = "";
+      try {
+        const j = await api("/api/ask", { method: "POST", body: JSON.stringify({ mode: "twist", ...source }) });
+        if (mcqData !== from) return; // the student has already moved on
+        mcqData = { ...j, answerIdx: Number(j.answer), source: "live" };
+        renderMcq();
+        paneResult.scrollIntoView({ block: "start" });
+        window.scrollBy(0, -80); // clear the fixed header
+      } catch (e) {
+        if (!btn.isConnected) return;
+        btn.disabled = false;
+        btn.textContent = "Couldn't twist this one. Tap to retry";
+      }
+    }
+
     function renderMcq() {
       answered = false;
       qStart = Date.now();
       const d = mcqData;
-      const sub = label(d.subject || subjectSel.value);
+      const sub = d.mixed ? "Mixed" : label(d.subject || subjectSel.value); // Mixed hides the subject until answered
       const tag = d.source === "bank"
         ? (d.remaining != null ? `${sub} · ${d.remaining} unseen left` : sub)
         : `${sub} · unranked practice`;
       paneResult.innerHTML = `
         <article class="card card-pad">
           <div class="eyebrow">${esc(tag)}</div>
+          ${d.twist ? `<div class="twist-note">🔀 ${esc(d.twist)}</div>` : ""}
           <p class="vignette">${esc(d.vignette)}</p>
           <div id="choices"></div>
           <div id="exp"></div>
@@ -1162,14 +1240,22 @@
       document.getElementById("exp").innerHTML = `
         <div class="notes">
           <div><strong>Answer: ${LETTERS[res.answer] || ""}</strong>${res.alreadyAttempted ? ' <span style="color:var(--text-secondary);">(first attempt already counted)</span>' : ""}</div>
+          ${mcqData.mixed && chSubject ? `<div class="row-sub">${esc(label(chSubject))}${res.topic || mcqData.topic ? " · " + esc(res.topic || mcqData.topic) : ""}</div>` : ""}
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
           ${!res.correct && (mcqData.source === "bank" || CLOUD) ? '<div class="row-sub" style="margin-top:12px;">Saved to your Mistakes tab for review.</div>' : ""}
           ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
+          ${CLOUD && chSubject ? '<button id="twistBtn" class="btn-secondary tap" type="button">🔀 Twist this case</button>' : ""}
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
       `;
+      const twistBtn = document.getElementById("twistBtn");
+      if (twistBtn) {
+        const source = { subject: chSubject, vignette: mcqData.vignette, options: mcqData.options, answer: res.answer, explanation: res.explanation };
+        twistBtn.onclick = () => { haptic("medium"); twistCase(source, twistBtn); };
+      }
+      if (mcqData.source === "bank") addReport(document.querySelector("#exp .notes"), mcqData.id);
       if (canChallenge) {
         document.getElementById("challengeBtn").onclick = () => {
           haptic("medium");
@@ -1216,14 +1302,14 @@
           renderDoubt(j);
         } else if (CLOUD && !topic) {
           const j = await api(`/api/mcq?subject=${encodeURIComponent(subjectSel.value)}&revision=${revOn ? 1 : 0}`);
-          mcqData = { ...j.question, source: j.mode === "live" ? "bank" : "bank", remaining: j.remaining };
+          mcqData = { ...j.question, source: j.mode === "live" ? "bank" : "bank", remaining: j.remaining, mixed: subjectSel.value === "mixed" };
           renderMcq();
         } else {
           const j = await api("/api/ask", {
             method: "POST",
             body: JSON.stringify({ mode: "mcq", subject: subjectSel.value, revision: revOn, prompt: topic }),
           });
-          mcqData = { ...j, answerIdx: Number(j.answer), source: "live" };
+          mcqData = { ...j, answerIdx: Number(j.answer), source: "live", mixed: subjectSel.value === "mixed" };
           renderMcq();
         }
       } catch (e) {
@@ -1618,6 +1704,7 @@
               ${last && queue.length > 1 ? `<p style="margin:14px 0 0;"><strong>Round complete: ${score} of ${queue.length} correct.</strong></p>` : ""}
               <button id="mkNext" class="btn-secondary tap" type="button">${last ? "Back to " + esc(label(subject)) : "Next Mistake"}</button>
             </div>`;
+          addReport(document.querySelector("#mkExp .notes"), q.id);
           document.getElementById("mkNext").onclick = () => {
             haptic("light");
             if (last) back(); else mkAsk(subject, qs, queue, at + 1, score);
