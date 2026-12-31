@@ -132,10 +132,14 @@ module.exports = async (req, res) => {
 
       if (view === 'mistakes') {
         const subject = new URL(req.url, 'http://local').searchParams.get('subject');
-        const wrong = await sb.selectPages('attempts',
+        const [all, bad] = await Promise.all([sb.selectPages('attempts',
           `telegram_id=eq.${u.id}&is_correct=eq.false&select=question_id,subject,selected,created_at`
           + `${subject ? `&subject=eq.${encodeURIComponent(subject)}` : ''}&order=created_at.desc,question_id.asc`,
-          { pageSize: 1000, maxPages: 5 });
+          { pageSize: 1000, maxPages: 5 }),
+          sb.select('question_reports', 'retired=eq.true&select=question_id')]);
+        // Questions removed after reports had a bad key, so they are not the student's mistakes.
+        const removed = new Set(bad.ok && Array.isArray(bad.data) ? bad.data.map((r) => r.question_id) : []);
+        const wrong = all.filter((a) => !removed.has(a.question_id));
 
         if (!subject) {
           const bySub = new Map();
