@@ -214,6 +214,16 @@
       color: var(--text-secondary);
       display: block;
     }
+    .row-val {
+      font-size: 15px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .me-row {
+      background: var(--accent-tint);
+    }
 
     select, input[type="text"], textarea {
       width: 100%;
@@ -473,14 +483,13 @@
     <section id="paneBoard" style="display:none;">
       <div class="card card-pad">
         <div class="eyebrow">Daily Leaderboard · IST</div>
-        <p class="vignette" style="margin-bottom:0;">
-          Ranked by verified first-attempt MCQs solved each day. Database sync and Telegram HMAC verification are up next.
-        </p>
+        <p class="vignette" style="margin-bottom:0;" id="boardNote">Ranked by verified first-attempt MCQs solved each day.</p>
       </div>
-      <div class="metrics">
+      <div class="metrics" style="margin-bottom:14px;">
         <div class="metric"><strong id="bSolved">0</strong><span>Solved today</span></div>
-        <div class="metric"><strong>—</strong><span>Global rank</span></div>
+        <div class="metric"><strong id="bRank">—</strong><span>Your rank</span></div>
       </div>
+      <div class="card" id="boardList"></div>
     </section>
 
     <!-- PROFILE -->
@@ -490,10 +499,11 @@
         <div id="pName" style="font-size:18px;font-weight:650;letter-spacing:-0.02em;">Candidate</div>
         <div id="pHandle" style="font-size:13px;color:var(--text-secondary);margin-top:2px;">Telegram Mini App</div>
       </div>
-      <div class="metrics">
+      <div class="metrics" style="margin-bottom:14px;">
         <div class="metric"><strong id="pSolved">0</strong><span>Answered</span></div>
         <div class="metric"><strong id="pAcc">0%</strong><span>Accuracy</span></div>
       </div>
+      <div class="card" id="profileRows"></div>
     </section>
 
     <div class="disclaimer">AI exam-prep aid only · Not clinical advice or official recall.</div>
@@ -525,9 +535,22 @@
       if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
     }
 
+    const INIT = (tg && tg.initData) || "";
+    const CLOUD = !!INIT;
+
     const haptic = (type = "light") => {
       try { tg?.HapticFeedback?.impactOccurred?.(type); } catch {}
     };
+
+    async function api(path, opts = {}) {
+      const r = await fetch(path, {
+        ...opts,
+        headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": INIT, ...(opts.headers || {}) },
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((j && j.error) || ("Request failed (" + r.status + ")"));
+      return j;
+    }
 
     const SUN_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>';
     const MOON_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
@@ -566,18 +589,28 @@
       });
     } catch {}
 
+    /* Canonical names must match the server bank; DISPLAY keeps your labels. */
     const SUBJECTS = [
       ["Anatomy", "Pre"], ["Physiology", "Pre"], ["Biochemistry", "Pre"],
       ["Pathology", "Para"], ["Pharmacology", "Para"], ["Microbiology", "Para"],
-      ["Forensic Medicine", "Para"], ["Community Medicine (PSM)", "Para"],
-      ["ENT", "Clinical"], ["Ophthalmology", "Clinical"], ["General Medicine", "Clinical"],
-      ["General Surgery", "Clinical"], ["OBG", "Clinical"], ["Pediatrics", "Clinical"],
+      ["Forensic Medicine", "Para"], ["PSM", "Para"],
+      ["ENT", "Clinical"], ["Ophthalmology", "Clinical"], ["Medicine", "Clinical"],
+      ["Surgery", "Clinical"], ["Obstetrics & Gynaecology", "Clinical"], ["Pediatrics", "Clinical"],
       ["Orthopedics", "Clinical"], ["Psychiatry", "Clinical"], ["Dermatology", "Clinical"],
       ["Anesthesia", "Clinical"], ["Radiology", "Clinical"],
     ];
+    const DISPLAY = {
+      "PSM": "Community Medicine (PSM)",
+      "Medicine": "General Medicine",
+      "Surgery": "General Surgery",
+      "Obstetrics & Gynaecology": "OBG",
+    };
+    const label = (n) => DISPLAY[n] || n;
 
     const GROUPS = ["All", "Pre", "Para", "Clinical"];
+    const LETTERS = ["A", "B", "C", "D"];
     const istDay = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    const fmtScore = (n) => (n > 0 ? "+" : "") + n;
 
     let stats = (() => {
       try {
@@ -595,6 +628,9 @@
     let mode = "mcq";
     let mcqData = null;
     let answered = false;
+    let qStart = 0;
+    let cloudToday = null;   // {answered, correct, score, rank} from server
+    let serverProfile = null;
 
     const groupBar = document.getElementById("groupBar");
     const subjectSel = document.getElementById("subjectSel");
@@ -606,6 +642,12 @@
     const goBtn = document.getElementById("goBtn");
     const errEl = document.getElementById("err");
     const paneResult = document.getElementById("paneResult");
+    const panePractice = document.getElementById("panePractice");
+    const paneBoard = document.getElementById("paneBoard");
+    const paneProfile = document.getElementById("paneProfile");
+    const dPractice = document.getElementById("dPractice");
+    const dBoard = document.getElementById("dBoard");
+    const dProfile = document.getElementById("dProfile");
 
     const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -613,11 +655,12 @@
 
     function paintStats() {
       localStorage.setItem("neetpg_stats", JSON.stringify(stats));
-      const acc = stats.solved ? Math.round((stats.correct / stats.solved) * 100) : 0;
       document.getElementById("hdrSolved").textContent = `${stats.solved} today`;
-      document.getElementById("bSolved").textContent = String(stats.solved);
-      document.getElementById("pSolved").textContent = String(stats.solved);
-      document.getElementById("pAcc").textContent = `${acc}%`;
+      document.getElementById("bSolved").textContent = String(cloudToday ? cloudToday.answered : stats.solved);
+      document.getElementById("bRank").textContent = cloudToday && cloudToday.rank ? `#${cloudToday.rank}` : "—";
+      const t = serverProfile && serverProfile.totals;
+      document.getElementById("pSolved").textContent = String(t ? t.answered : stats.solved);
+      document.getElementById("pAcc").textContent = `${t ? t.accuracy : (stats.solved ? Math.round((stats.correct / stats.solved) * 100) : 0)}%`;
     }
 
     function paintGroups() {
@@ -640,7 +683,7 @@
     function paintSubjects() {
       const prev = subjectSel.value;
       const rows = group === "All" ? SUBJECTS : SUBJECTS.filter(([, g]) => g === group);
-      subjectSel.innerHTML = rows.map(([n]) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+      subjectSel.innerHTML = rows.map(([n]) => `<option value="${esc(n)}">${esc(label(n))}</option>`).join("");
       if (rows.some(([n]) => n === prev)) subjectSel.value = prev;
     }
 
@@ -652,6 +695,8 @@
       dPractice.classList.toggle("active", name === "practice");
       dBoard.classList.toggle("active", name === "board");
       dProfile.classList.toggle("active", name === "profile");
+      if (name === "board") loadBoard();
+      if (name === "profile") loadProfile();
     }
 
     dPractice.onclick = () => switchPane("practice");
@@ -689,54 +734,82 @@
       paneResult.innerHTML = "";
     };
 
-    function renderMcq(d) {
-      mcqData = d;
+    function renderMcq() {
       answered = false;
-      const letters = ["A", "B", "C", "D"];
-      const opts = Array.isArray(d.options) ? d.options : [];
+      qStart = Date.now();
+      const d = mcqData;
+      const sub = label(d.subject || subjectSel.value);
+      const tag = d.source === "bank"
+        ? (d.remaining != null ? `${sub} · ${d.remaining} unseen left` : sub)
+        : `${sub} · unranked practice`;
       paneResult.innerHTML = `
         <article class="card card-pad">
-          <div class="eyebrow">${esc(subjectSel.value)}</div>
+          <div class="eyebrow">${esc(tag)}</div>
           <p class="vignette">${esc(d.vignette)}</p>
           <div id="choices"></div>
           <div id="exp"></div>
         </article>
       `;
       const box = document.getElementById("choices");
-      opts.forEach((raw, i) => {
-        const l = letters[i] || "";
+      (Array.isArray(d.options) ? d.options : []).forEach((raw, i) => {
         const clean = String(raw || "").replace(/^[A-D][\).]\s*/i, "");
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "choice tap";
-        btn.innerHTML = `<span class="badge">${l}</span><span>${esc(clean)}</span>`;
-        btn.onclick = () => grade(l, btn);
+        btn.innerHTML = `<span class="badge">${LETTERS[i]}</span><span>${esc(clean)}</span>`;
+        btn.onclick = () => grade(i, btn);
         box.appendChild(btn);
       });
     }
 
-    function grade(chosen, btn) {
+    async function grade(i, btn) {
       if (answered || !mcqData) return;
       answered = true;
-      const right = (String(mcqData.answer || "").trim().toUpperCase().match(/^[A-D]/) || [""])[0];
-      const ok = chosen === right;
-      stats.solved += 1;
-      if (ok) stats.correct += 1;
-      paintStats();
-      try { tg?.HapticFeedback?.notificationOccurred?.(ok ? "success" : "warning"); } catch {}
+      let res;
+      try {
+        if (mcqData.source === "bank") {
+          res = await api("/api/attempt", {
+            method: "POST",
+            body: JSON.stringify({ questionId: mcqData.id, selected: i, timeMs: Date.now() - qStart }),
+          });
+        } else {
+          res = {
+            correct: i === mcqData.answerIdx,
+            answer: mcqData.answerIdx,
+            selected: i,
+            explanation: mcqData.explanation,
+            distractors: mcqData.distractors,
+            pearl: mcqData.pearl,
+          };
+        }
+      } catch (e) {
+        answered = false;
+        errEl.textContent = e.message || "Could not verify answer.";
+        return;
+      }
 
-      document.querySelectorAll(".choice").forEach((el, i) => {
-        const l = ["A", "B", "C", "D"][i];
-        if (l === right) el.classList.add("correct");
-        else if (el === btn) el.classList.add("wrong");
+      stats.solved += 1;
+      if (res.correct) stats.correct += 1;
+      if (res.today) cloudToday = res.today;
+      paintStats();
+      try { tg?.HapticFeedback?.notificationOccurred?.(res.correct ? "success" : "warning"); } catch {}
+
+      document.querySelectorAll(".choice").forEach((el, k) => {
+        if (k === res.answer) el.classList.add("correct");
+        else if (k === i) el.classList.add("wrong");
       });
+
+      const wrong = [0, 1, 2, 3].filter((k) => k !== res.answer);
+      const dList = Array.isArray(res.distractors)
+        ? res.distractors.map((t, k) => `<div>• ${LETTERS[wrong[k]]}: ${esc(t)}</div>`).join("")
+        : esc(res.distractors || "");
 
       document.getElementById("exp").innerHTML = `
         <div class="notes">
-          <div><strong>Answer: ${esc(mcqData.answer || right)}</strong></div>
-          <p style="margin:6px 0;">${esc(mcqData.explanation)}</p>
-          <div style="color:var(--text-secondary);">Distractors: ${esc(mcqData.distractors)}</div>
-          <div class="pearl"><strong>Pearl:</strong> ${esc(mcqData.pearl)}</div>
+          <div><strong>Answer: ${LETTERS[res.answer] || ""}</strong>${res.alreadyAttempted ? ' <span style="color:var(--text-secondary);">(first attempt already counted)</span>' : ""}</div>
+          <p style="margin:6px 0;">${esc(res.explanation)}</p>
+          <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
+          ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
       `;
@@ -749,12 +822,12 @@
     function renderDoubt(d) {
       paneResult.innerHTML = `
         <article class="card card-pad">
-          <div class="eyebrow">${esc(subjectSel.value)} · Doubt</div>
+          <div class="eyebrow">${esc(label(subjectSel.value))} · Doubt</div>
           <p class="vignette">${esc(d.directAnswer)}</p>
           <div class="notes">
             <p style="margin:0 0 6px;"><strong>Takeaway:</strong> ${esc(d.keyTakeaway)}</p>
             <div style="color:var(--text-secondary);">Trap: ${esc(d.commonTrap)}</div>
-            <div class="pearl"><strong>Pearl:</strong> ${esc(d.pearl)}</div>
+            ${d.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(d.pearl)}</div>` : ""}
           </div>
         </article>
       `;
@@ -763,22 +836,33 @@
     goBtn.onclick = async () => {
       haptic("light");
       errEl.textContent = "";
-      const prompt = mode === "mcq" ? topicInp.value.trim() : doubtInp.value.trim();
-      if (mode === "doubt" && !prompt) {
+      const topic = topicInp.value.trim();
+      const doubt = doubtInp.value.trim();
+      if (mode === "doubt" && !doubt) {
         errEl.textContent = "Enter a doubt or paste an MCQ first.";
         return;
       }
       goBtn.disabled = true;
       goBtn.textContent = "Loading…";
       try {
-        const r = await fetch("/api/ask", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode, subject: subjectSel.value, revisionMode: revOn, prompt }),
-        });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "Request failed");
-        j.mode === "doubt" ? renderDoubt(j.data) : renderMcq(j.data);
+        if (mode === "doubt") {
+          const j = await api("/api/ask", {
+            method: "POST",
+            body: JSON.stringify({ mode: "doubt", subject: subjectSel.value, prompt: doubt, revisionMode: revOn }),
+          });
+          renderDoubt(j);
+        } else if (CLOUD && !topic) {
+          const j = await api(`/api/mcq?subject=${encodeURIComponent(subjectSel.value)}&revision=${revOn ? 1 : 0}`);
+          mcqData = { ...j.question, source: j.mode === "live" ? "bank" : "bank", remaining: j.remaining };
+          renderMcq();
+        } else {
+          const j = await api("/api/ask", {
+            method: "POST",
+            body: JSON.stringify({ mode: "mcq", subject: subjectSel.value, revision: revOn, prompt: topic }),
+          });
+          mcqData = { ...j, answerIdx: Number(j.answer), source: "live" };
+          renderMcq();
+        }
       } catch (e) {
         errEl.textContent = e.message || "Could not load.";
       } finally {
@@ -787,10 +871,71 @@
       }
     };
 
-    const u = tg?.initDataUnsafe?.user;
-    if (u) {
-      pName.textContent = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Candidate";
-      pHandle.textContent = u.username ? `@${u.username}` : `ID ${u.id}`;
+    /* ---------- RANK ---------- */
+    async function loadBoard() {
+      const note = document.getElementById("boardNote");
+      const list = document.getElementById("boardList");
+      if (!CLOUD) {
+        note.textContent = "Open this mini app from @Meowthassistant_bot in Telegram to see the live verified board. Guest practice stays on this device.";
+        list.innerHTML = "";
+        paintStats();
+        return;
+      }
+      note.textContent = "Loading today's verified board…";
+      list.innerHTML = "";
+      try {
+        const j = await api("/api/attempt?view=rank");
+        const meId = tg?.initDataUnsafe?.user?.id;
+        note.textContent = `${j.total} aspirant${j.total === 1 ? "" : "s"} verified today · resets at midnight IST`;
+        if (j.me) cloudToday = j.me;
+        paintStats();
+        if (!j.top || !j.top.length) {
+          list.innerHTML = `<div class="list-row"><div><span class="row-label">The board is wide open</span><span class="row-sub">Lock your first answer to claim rank #1.</span></div></div>`;
+          return;
+        }
+        list.innerHTML = j.top.slice(0, 15).map((p) => `
+          <div class="list-row${meId && p.telegram_id === meId ? " me-row" : ""}">
+            <div>
+              <span class="row-label">#${p.rank} · ${esc(p.name)}</span>
+              <span class="row-sub">${p.answered} Q · ${p.accuracy}% acc</span>
+            </div>
+            <span class="row-val">${fmtScore(p.score)}</span>
+          </div>`).join("");
+      } catch (e) {
+        note.textContent = e.message || "Could not load leaderboard.";
+      }
+    }
+
+    /* ---------- PROFILE ---------- */
+    async function loadProfile() {
+      const u = tg?.initDataUnsafe?.user;
+      if (!CLOUD) {
+        if (u) {
+          pName.textContent = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Candidate";
+          pHandle.textContent = u.username ? `@${u.username}` : `ID ${u.id}`;
+        }
+        document.getElementById("profileRows").innerHTML = `
+          <div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--text-secondary);">On this device</span></div>`;
+        paintStats();
+        return;
+      }
+      try {
+        const j = await api("/api/attempt?view=profile");
+        serverProfile = j;
+        const name = [j.user?.first_name, j.user?.last_name].filter(Boolean).join(" ")
+          || (u && [u.first_name, u.last_name].filter(Boolean).join(" ")) || "Candidate";
+        pName.textContent = name;
+        pHandle.textContent = j.user?.username ? `@${j.user.username}` : (u?.username ? `@${u.username}` : `ID ${u?.id ?? ""}`);
+        if (j.today) cloudToday = j.today;
+        paintStats();
+        document.getElementById("profileRows").innerHTML = `
+          <div class="list-row"><div><span class="row-label">Streak</span><span class="row-sub">Best ${j.bestStreak || 0} days</span></div><span class="row-val">${j.streak || 0} d</span></div>
+          <div class="list-row"><div><span class="row-label">Today</span><span class="row-sub">Verified · +4 / −1</span></div><span class="row-val">${j.today ? fmtScore(j.today.score) + " pts" : "—"}</span></div>
+          <div class="list-row"><div><span class="row-label">All-time score</span><span class="row-sub">${j.totals.answered} answered</span></div><span class="row-val">${fmtScore(j.totals.score)}</span></div>
+          <div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--ok);">Server-verified</span></div>`;
+      } catch (e) {
+        document.getElementById("profileRows").innerHTML = `<div class="list-row"><span class="row-label">Sync</span><span class="row-val" style="color:var(--bad);">${esc(e.message || "Offline")}</span></div>`;
+      }
     }
 
     paintGroups();
