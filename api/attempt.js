@@ -5,6 +5,10 @@
 //   guarantees only the first attempt ever scores. Returns the
 //   reveal payload + the user's authoritative today standing.
 //
+// POST /api/attempt   { action: "guess", questionId, guessed }
+//   Marks or unmarks the user's own answer as a guess. Never
+//   changes the score.
+//
 // GET /api/attempt?view=rank     -> today's IST leaderboard + me
 // GET /api/attempt?view=profile  -> totals, streak, last 7 days,
 //                                   per-subject mastery for Profile
@@ -39,6 +43,12 @@ async function questsToday(u, day) {
   const from = new Date(Date.parse(day + 'T00:00:00Z') - 19800000).toISOString(); // IST midnight
   const r = await sb.select('attempts', `telegram_id=eq.${u.id}&created_at=gte.${from}&select=is_correct&order=created_at.asc`);
   return r.ok && Array.isArray(r.data) ? { day, ...questProgress(r.data.map((a) => a.is_correct)) } : null;
+}
+
+// Reads attempts with the `guessed` column, or without it if its SQL has not been run.
+async function readAttempts(withGuess, without, opts) {
+  try { return await sb.selectPages('attempts', withGuess, opts); }
+  catch (e) { console.error('guessed column', e); return sb.selectPages('attempts', without, opts); }
 }
 
 // What everyone chose on one question, and the middle time taken.
@@ -90,7 +100,8 @@ module.exports = async (req, res) => {
         const [meToday, userRow, atts] = await Promise.all([
           sb.select('daily_leaderboard', `day=eq.${day}&telegram_id=eq.${u.id}`),
           sb.select('users', `telegram_id=eq.${u.id}&select=created_at,first_name,last_name,username,photo_url`),
-          sb.selectPages('attempts', `telegram_id=eq.${u.id}&select=subject,is_correct,created_at&order=created_at.desc`, { pageSize: 1000, maxPages: 20 })
+          readAttempts(`telegram_id=eq.${u.id}&select=subject,is_correct,created_at,guessed&order=created_at.desc`,
+            `telegram_id=eq.${u.id}&select=subject,is_correct,created_at&order=created_at.desc`, { pageSize: 1000, maxPages: 20 })
         ]);
         if (!meToday.ok) throw new Error(meToday.error);
 
@@ -115,6 +126,8 @@ module.exports = async (req, res) => {
           score: correct * 4 - (answered - correct)
         };
 
+        totals.guessed = atts.filter((a) => a.guessed).length;
+        totals.lucky = atts.filter((a) => a.guessed && a.is_correct).length;
         let questXp = 0;
         for (const e of byDay.values()) questXp += questProgress(e.results).xp;
         totals.questXp = questXp;
@@ -149,9 +162,10 @@ module.exports = async (req, res) => {
 
       if (view === 'mistakes') {
         const subject = new URL(req.url, 'http://local').searchParams.get('subject');
-        const [all, bad] = await Promise.all([sb.selectPages('attempts',
-          `telegram_id=eq.${u.id}&is_correct=eq.false&select=question_id,subject,selected,created_at`
-          + `${subject ? `&subject=eq.${encodeURIComponent(subject)}` : ''}&order=created_at.desc,question_id.asc`,
+        // Wrong answers, plus right ones the student marked as a guess.
+        const pick = (which) => `telegram_id=eq.${u.id}&${which}&select=question_id,subject,selected,created_at`
+          + `${subject ? `&subject=eq.${encodeURIComponent(subject)}` : ''}&order=created_at.desc,question_id.asc`;
+        const [all, bad] = await Promise.all([readAttempts(pick('or=(is_correct.is.false,guessed.is.true)'), pick('is_correct=eq.false'),
           { pageSize: 1000, maxPages: 5 }),
           sb.select('question_reports', 'retired=eq.true&select=question_id')]);
         // Questions removed after reports had a bad key, so they are not the student's mistakes.
@@ -212,6 +226,14 @@ module.exports = async (req, res) => {
       if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }
       b = b || {};
       const qid = String(b.questionId || '');
+      if (b.action === 'guess') {
+        if (!/^[0-9a-f-]{36}$/i.test(qid)) return res.status(400).json({ error: 'Invalid question' });
+        const up = await sb.request(`attempts?telegram_id=eq.${u.id}&question_id=eq.${qid}`, {
+          method: 'PATCH', body: { guessed: b.guessed === true }, prefer: 'return=minimal'
+        });
+        if (!up.ok) return res.status(503).json({ error: 'Guess marks are not set up yet. Run the new SQL in Supabase.', detail: up.error });
+        return res.json({ ok: true, guessed: b.guessed === true });
+      }
       const selected = Number(b.selected);
       const timeMs = Math.max(0, Math.min(600000, Number(b.timeMs) || 0));
       if (!/^[0-9a-f-]{36}$/i.test(qid) || !Number.isInteger(selected) || selected < 0 || selected > 3) {
