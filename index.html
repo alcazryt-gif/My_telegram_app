@@ -528,6 +528,8 @@
       text-align: center;
     }
     .due-badge[hidden] { display: none; }
+    .guess-btn { display: block; margin: 12px 0 0 auto; }
+    #duelList .card { margin-bottom: 14px; }
     .twist-note {
       background: var(--accent-tint);
       border-radius: 12px;
@@ -699,6 +701,7 @@
         <div class="metric"><strong id="bSolved">0</strong><span>Solved today</span></div>
         <div class="metric"><strong id="bRank">—</strong><span>Your rank</span></div>
       </div>
+      <div id="duelList"></div>
       <div class="card" id="boardList"></div>
     </section>
 
@@ -971,35 +974,195 @@
     }
     let challenge = readChallenge();
 
-    // Today's verified score, or this device's tally if there is no verified score yet.
-    function myScoreToday() {
-      if (cloudToday && (!cloudToday.day || cloudToday.day === istDay())) return Number(cloudToday.score) || 0;
-      return stats.correct * 4 - (stats.solved - stats.correct);
-    }
-
-    function shareChallenge(subject) {
-      const score = myScoreToday();
-      const link = `${BOT_LINK}?startapp=challenge_${score}_${SUBJECT_CODES[subject]}`;
-      const text = `⚔ I'm on ${score} pts in NEET PG practice today. Can you beat me in ${label(subject)}?`;
-      const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
-      if (tg?.openTelegramLink) tg.openTelegramLink(url);
-      else window.open(url, "_blank");
-    }
-
     function paintChallenge() {
-      document.getElementById("challengeBanner").hidden = !challenge;
-      groupBar.style.display = challenge ? "none" : "";
-      subjectSel.disabled = !!challenge;
-      if (!challenge) return;
-      document.getElementById("challengeTitle").textContent = `⚔ CHALLENGE: Beat ${challenge.score} pts`;
-      document.getElementById("challengeSub").textContent = `Subject locked: ${label(challenge.subject)}`;
-      subjectSel.value = challenge.subject;
+      const locked = duel || challenge;
+      document.getElementById("challengeBanner").hidden = !locked;
+      groupBar.style.display = locked ? "none" : "";
+      subjectSel.disabled = !!locked;
+      if (!locked) return;
+      if (group !== "All") { group = "All"; paintGroups(); paintSubjects(); } // so the locked subject is in the list
+      document.getElementById("challengeTitle").textContent = duel ? `⚔ DUEL: ${duel.total} questions` : `⚔ CHALLENGE: Beat ${challenge.score} pts`;
+      document.getElementById("challengeSub").textContent = duel
+        ? `${label(duel.subject)}${duel.by ? " · from " + duel.by : ""}` : `Subject locked: ${label(challenge.subject)}`;
+      subjectSel.value = locked.subject;
+    }
+
+    /* --- Same-question duel ---
+       Five fresh ranked questions. You play them first, then send the link, and
+       everyone who opens it gets the same five. Scores come from each player's
+       verified first attempts, so nobody can replay a question to do better. */
+    let duel = null;       // { id, subject, by, total, queue, at } while playing
+    let duelTicket = 0;    // goes up on every duel screen, so late replies are ignored
+
+    function readDuel() {
+      const raw = tg?.initDataUnsafe?.start_param
+        || new URLSearchParams(location.search).get("tgWebAppStartParam") || "";
+      const m = /^duel_([0-9a-f]{12})$/.exec(raw);
+      return m ? m[1] : null;
+    }
+
+    const duelScore = (p) => `${p.correct}/${p.total}`;
+    const duelPost = (body) => api("/api/mcq", { method: "POST", body: JSON.stringify(body) });
+
+    function duelCard(html) {
+      paneResult.innerHTML = `<article class="card card-pad">${html}</article>`;
+      paneResult.scrollIntoView({ block: "start" });
+      window.scrollBy(0, -80); // clear the fixed header
+    }
+
+    function endDuel() {
+      duel = null;
+      duelTicket++;
+      paintChallenge();
+    }
+
+    // Before a new duel
+    function duelIntro(subject) {
+      challenge = null;
+      endDuel();
+      duelCard(`
+        <div class="eyebrow">⚔ Challenge a friend</div>
+        <p class="vignette">5 new questions in ${esc(label(subject))}. You go first, then your friends get the same 5. Most correct wins, and the faster time breaks a tie.</p>
+        <div class="row-sub">These are ranked, so they count towards your score today.</div>
+        <button id="duelGo" class="btn-challenge tap" type="button">⚔ Start</button>
+        <div id="duelErr" class="err"></div>`);
+      const go = document.getElementById("duelGo");
+      go.onclick = async () => {
+        haptic("medium");
+        go.disabled = true;
+        go.textContent = "Picking 5 questions…";
+        const ticket = ++duelTicket;
+        try {
+          const j = await duelPost({ action: "duel", subject });
+          if (ticket === duelTicket) duelPlay(j);
+        } catch (e) {
+          if (!go.isConnected) return;
+          go.disabled = false;
+          go.textContent = "⚔ Start";
+          document.getElementById("duelErr").textContent = e.message || "Could not start the duel.";
+        }
+      };
+    }
+
+    // From a friend's link, or from the list in the Rank tab
+    async function openDuel(id) {
+      challenge = null;
+      endDuel();
+      const ticket = duelTicket;
+      duelCard('<p class="vignette">Loading the duel…</p>');
+      try {
+        const j = await api("/api/mcq?duel=" + id);
+        if (ticket !== duelTicket) return;
+        if (!j.questions.length) return duelResult(j);
+        const lead = j.players.find((p) => !p.me && p.done >= p.total);
+        const seen = j.total - j.questions.length;
+        duelCard(`
+          <div class="eyebrow">⚔ Duel · ${esc(label(j.subject))}</div>
+          <p class="vignette">${j.mine ? "Your duel is waiting." : `${esc(j.by)} challenged you to ${j.total} questions.`}${lead ? ` ${esc(lead.name)} got ${duelScore(lead)}.` : ""}</p>
+          <div class="row-sub">${seen ? `You've already answered ${seen} of these, so your first tries count. ` : ""}Most correct wins, and the faster time breaks a tie. These are ranked questions.</div>
+          <button id="duelGo" class="btn-challenge tap" type="button">⚔ ${seen ? "Continue" : "Accept"}</button>`);
+        document.getElementById("duelGo").onclick = () => { haptic("medium"); duelPlay(j); };
+      } catch (e) {
+        if (ticket === duelTicket) duelCard(`<p class="vignette">${esc(e.message || "Could not load the duel.")}</p>`);
+      }
+    }
+
+    function duelPlay(j) {
+      duel = { id: j.id, subject: j.subject, by: j.mine ? "" : j.by, total: j.total, queue: j.questions, at: 0, seen: j.total - j.questions.length };
+      if (mode !== "mcq") mMcq.click();
+      paintChallenge();
+      duelAsk();
+    }
+
+    function duelAsk() {
+      mcqData = { ...duel.queue[duel.at], source: "bank", mixed: duel.subject === "mixed", duel: true };
+      renderMcq();
+      paneResult.scrollIntoView({ block: "start" });
+      window.scrollBy(0, -80);
+    }
+
+    async function duelNext() {
+      if (++duel.at < duel.queue.length) return duelAsk();
+      const id = duel.id;
+      endDuel();
+      const ticket = duelTicket;
+      duelCard('<p class="vignette">Adding up the scores…</p>');
+      try {
+        const j = await api("/api/mcq?duel=" + id);
+        if (ticket === duelTicket) duelResult(j);
+      } catch (e) {
+        if (ticket === duelTicket) duelCard(`<p class="vignette">${esc(e.message || "Could not load the result.")} Your answers are saved. Open this duel again from the Rank tab.</p>`);
+      }
+    }
+
+    // How a duel stands for the student: a headline for the result card and a tag for the list
+    function duelStatus(j) {
+      const me = j.players.find((p) => p.me);
+      const rivals = j.players.filter((p) => !p.me && p.done >= p.total);
+      if (!me || me.done < me.total) return { tag: "Your turn", good: false, head: "Your turn" };
+      if (!rivals.length) return { tag: "Waiting", good: true, head: `You got ${duelScore(me)}` };
+      const best = rivals[0]; // players arrive best first
+      if (me.correct === best.correct && me.timeMs === best.timeMs) return { tag: "Draw", good: true, head: "It's a draw" };
+      const won = me.correct > best.correct || (me.correct === best.correct && me.timeMs < best.timeMs);
+      return won ? { tag: "Won", good: true, head: "🏆 You won!" } : { tag: "Lost", good: false, head: `${best.name} won this one` };
+    }
+
+    function duelResult(j) {
+      const s = duelStatus(j);
+      const me = j.players.find((p) => p.me);
+      let place = 0;
+      duelCard(`
+        <div class="eyebrow">⚔ Duel · ${esc(label(j.subject))}</div>
+        <p class="vignette"><strong>${esc(s.head)}</strong></p>
+        ${j.players.map((p) => {
+          const fin = p.done >= p.total;
+          return `<div class="list-row" style="padding-left:0;padding-right:0;"><div><span class="row-label">${fin ? `${++place}. ` : ""}${esc(p.me ? "You" : p.name)}</span><span class="row-sub">${fin ? fmtTime(p.timeMs) : "Still playing"}</span></div><span class="row-val">${fin ? duelScore(p) : "—"}</span></div>`;
+        }).join("")}
+        ${j.players.length < 2 ? '<div class="row-sub" style="margin-top:8px;">Send it to a friend or a group. Results appear in your Rank tab.</div>' : ""}
+        <button id="duelShare" class="btn-challenge tap" type="button">⚔ Send to a friend</button>
+        <button id="duelAgain" class="btn-secondary tap" type="button">New duel</button>`);
+      document.getElementById("duelShare").onclick = () => {
+        haptic("medium");
+        const link = `${BOT_LINK}?startapp=duel_${j.id}`;
+        const text = `⚔ I got ${duelScore(me)} in ${label(j.subject)} on NEET PG practice. Same ${j.total} questions, can you beat me?`;
+        const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+        if (tg?.openTelegramLink) tg.openTelegramLink(url);
+        else window.open(url, "_blank");
+      };
+      document.getElementById("duelAgain").onclick = () => { haptic("light"); duelIntro(j.subject); };
+    }
+
+    // "Your duels" in the Rank tab. Stays hidden if there are none.
+    async function loadDuels() {
+      const box = document.getElementById("duelList");
+      let duels = [];
+      try { duels = (await api("/api/mcq?duels=1")).duels || []; } catch {}
+      box.innerHTML = duels.length ? `
+        <div class="card"><div class="list-row"><span class="row-label">⚔ Your duels</span></div>${duels.map((j, i) => {
+          const s = duelStatus(j);
+          const names = j.players.filter((p) => !p.me).map((p) => p.name + (p.done >= p.total ? " " + duelScore(p) : ""));
+          const me = j.players.find((p) => p.me);
+          return `
+          <button class="mk-row" type="button" data-i="${i}">
+            <span class="mk-main">
+              <span class="row-label">${esc(label(j.subject))}</span>
+              <span class="row-sub">${me && me.done >= me.total ? `You ${duelScore(me)}` : "Not finished"} · ${names.length ? esc(names.slice(0, 3).join(", ")) + (names.length > 3 ? ` +${names.length - 3}` : "") : "nobody else yet"}</span>
+            </span>
+            <span class="mk-tag${s.good ? " fixed" : ""}">${s.tag}</span>
+          </button>`;
+        }).join("")}</div>` : "";
+      box.querySelectorAll(".mk-row").forEach((b) => {
+        b.onclick = () => { switchPane("practice"); openDuel(duels[b.dataset.i].id); };
+      });
     }
 
     document.getElementById("challengeExit").onclick = () => {
       haptic("light");
       challenge = null;
-      paintChallenge();
+      if (duel) {
+        endDuel();
+        paneResult.innerHTML = mkMessage("Duel paused", "Your answers are saved. Finish it any time from the Rank tab.");
+      } else paintChallenge();
     };
 
     let stats = (() => {
@@ -1189,7 +1352,7 @@
       qStart = Date.now();
       const d = mcqData;
       const sub = d.mixed ? "Mixed" : label(d.subject || subjectSel.value); // Mixed hides the subject until answered
-      const tag = d.source === "bank"
+      const tag = d.duel ? `⚔ Duel · ${duel.seen + duel.at + 1} of ${duel.total}` : d.source === "bank"
         ? (d.remaining != null ? `${sub} · ${d.remaining} unseen left` : sub)
         : `${sub} · unranked practice`;
       paneResult.innerHTML = `
@@ -1198,9 +1361,19 @@
           ${d.twist ? `<div class="twist-note">🔀 ${esc(d.twist)}</div>` : ""}
           <p class="vignette">${esc(d.vignette)}</p>
           <div id="choices"></div>
+          ${CLOUD ? '<button id="guessBtn" class="pill guess-btn tap" type="button"></button>' : ""}
           <div id="exp"></div>
         </article>
       `;
+      if (CLOUD) {
+        paintGuess();
+        document.getElementById("guessBtn").onclick = () => {
+          haptic("light");
+          d.guessed = !d.guessed;
+          paintGuess();
+          if (d.result) saveGuess(d);
+        };
+      }
       const box = document.getElementById("choices");
       (Array.isArray(d.options) ? d.options : []).forEach((raw, i) => {
         const clean = String(raw || "").replace(/^[A-D][\).]\s*/i, "");
@@ -1232,6 +1405,45 @@
       let html = `<div class="row-sub">${line.join(" · ")}</div>`;
       if (peers) html += `<div class="row-sub">${peers.enough ? `Percentages show what ${peers.total} students chose` : `Percentages appear once ${peers.need} students have answered this (${peers.total} so far)`}</div>`;
       return html;
+    }
+
+    /* "Mark as guess" is optional, before or after answering. A lucky guess joins
+       the Mistakes reviews, because a right answer they didn't know isn't learned yet. */
+    function paintGuess() {
+      const b = document.getElementById("guessBtn");
+      if (!b) return;
+      b.classList.toggle("active", !!mcqData.guessed);
+      b.textContent = mcqData.guessed ? "🎲 Marked as a guess" : "🎲 Mark as guess";
+      const note = document.getElementById("reviewNote");
+      if (!note || !mcqData.result) return;
+      const { correct } = mcqData.result;
+      note.textContent = !correct ? "In your Mistakes tab. It comes back tomorrow."
+        : mcqData.guessed ? "Lucky guess! It's in your Mistakes tab and comes back tomorrow." : "";
+    }
+
+    // One save at a time, always ending on the latest tap.
+    async function saveGuess(d) {
+      if (d.guessSaving) return;
+      d.guessSaving = true;
+      try {
+        while (!!d.guessSaved !== !!d.guessed) {
+          const want = !!d.guessed;
+          if (d.source === "bank") {
+            await api("/api/attempt", { method: "POST", body: JSON.stringify({ action: "guess", questionId: d.id, guessed: want }) });
+          } else if (d.result.correct) {
+            if (want) d.guessKey = await tqSave(d.result.subject, d, d.result.selected);
+            else if (d.guessKey) { localStorage.removeItem(tqLocal + d.guessKey); await tqCall("removeItem", d.guessKey); }
+          }
+          d.guessSaved = want;
+        }
+      } catch (e) {
+        d.guessed = !!d.guessSaved;
+        if (mcqData === d) {
+          paintGuess();
+          document.getElementById("reviewNote").textContent = e.message || "Could not mark this as a guess.";
+        }
+      }
+      d.guessSaving = false;
     }
 
     async function grade(i, btn) {
@@ -1280,7 +1492,7 @@
         : esc(res.distractors || "");
 
       const chSubject = [res.subject, mcqData.subject, subjectSel.value].find((n) => SUBJECT_CODES[n]);
-      const canChallenge = res.correct && chSubject;
+      const canChallenge = res.correct && chSubject && CLOUD && !mcqData.duel;
       if (!res.correct && mcqData.source === "live" && CLOUD) tqSave(chSubject, mcqData, i);
 
       document.getElementById("exp").innerHTML = `
@@ -1291,13 +1503,20 @@
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
-          ${!res.correct && (mcqData.source === "bank" || CLOUD) ? '<div class="row-sub" style="margin-top:12px;">In your Mistakes tab. It comes back tomorrow.</div>' : ""}
+          ${CLOUD ? '<div id="reviewNote" class="row-sub" style="margin-top:12px;"></div>' : ""}
           ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
-          ${CLOUD && chSubject ? '<button id="twistBtn" class="btn-secondary tap" type="button">🔀 Twist this case</button>' : ""}
+          ${CLOUD && chSubject && !mcqData.duel ? '<button id="twistBtn" class="btn-secondary tap" type="button">🔀 Twist this case</button>' : ""}
           <div id="saveSlot"></div>
-          <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
+          <button id="nextBtn" class="btn-secondary tap" type="button">${!mcqData.duel ? "Next Case" : duel && duel.at + 1 >= duel.queue.length ? "See the result" : "Next question"}</button>
         </div>
       `;
+      if (CLOUD) {
+        mcqData.result = { correct: res.correct, subject: chSubject, selected: i };
+        paintGuess();
+        // A wrong unranked answer is already in Mistakes, so there is nothing more to mark.
+        if (mcqData.source === "live" && !res.correct) document.getElementById("guessBtn").remove();
+        else saveGuess(mcqData);
+      }
       const twistBtn = document.getElementById("twistBtn");
       if (twistBtn) {
         const source = { subject: chSubject, vignette: mcqData.vignette, options: mcqData.options, answer: res.answer, explanation: res.explanation };
@@ -1308,12 +1527,12 @@
       if (canChallenge) {
         document.getElementById("challengeBtn").onclick = () => {
           haptic("medium");
-          shareChallenge(chSubject);
+          duelIntro(mcqData.mixed ? "mixed" : chSubject);
         };
       }
       document.getElementById("nextBtn").onclick = () => {
         haptic("light");
-        goBtn.click();
+        if (mcqData.duel && duel) duelNext(); else goBtn.click();
       };
     }
 
@@ -1332,6 +1551,7 @@
     }
 
     goBtn.onclick = async () => {
+      endDuel(); // a duel in progress can be finished later from the Rank tab
       haptic("light");
       errEl.textContent = "";
       const topic = topicInp.value.trim();
@@ -1379,6 +1599,7 @@
         paintStats();
         return;
       }
+      loadDuels();
       note.textContent = "Loading today's verified board…";
       list.innerHTML = "";
       try {
@@ -1447,6 +1668,7 @@
           <div class="list-row"><div><span class="row-label">Streak</span><span class="row-sub">Best ${j.bestStreak || 0} days</span></div><span class="row-val">${j.streak || 0} 🔥</span></div>
           <div class="list-row"><div><span class="row-label">Today</span><span class="row-sub">Verified · +4 / −1</span></div><span class="row-val">${j.today ? fmtScore(j.today.score) + " pts" : "—"}</span></div>
           ${j.totals.questXp ? `<div class="list-row"><div><span class="row-label">Quest XP</span><span class="row-sub">Earned from daily quests, counts towards your rank</span></div><span class="row-val">+${j.totals.questXp}</span></div>` : ""}
+          ${j.totals.guessed ? `<div class="list-row"><div><span class="row-label">Without lucky guesses</span><span class="row-sub">You marked ${j.totals.guessed} as guesses and ${j.totals.lucky} ${j.totals.lucky === 1 ? "was" : "were"} right</span></div><span class="row-val">${Math.round(((j.totals.correct - j.totals.lucky) / j.totals.answered) * 1000) / 10}%</span></div>` : ""}
           <div class="list-row"><span class="row-label">Subject Mastery</span><span class="row-val" style="font-size:11px;">Top subjects</span></div>
           <div class="mastery-grid">
         `;
@@ -1622,12 +1844,13 @@
     }
 
     async function tqSave(subject, q, selected) {
-      await tqStore("tq", subject, q, selected);
+      const key = await tqStore("tq", subject, q, selected);
       const old = (await tqKeys()).filter((k) => k.startsWith("tq_")).slice(TQ_MAX);
       if (old.length) {
         old.forEach((k) => localStorage.removeItem(tqLocal + k));
         await tqCall("removeItems", old);
       }
+      return key;
     }
 
     const tqSubject = (key) => (Object.entries(SUBJECT_CODES).find(([, c]) => c === key.slice(3, -9)) || [])[0];
@@ -1794,7 +2017,7 @@
       }).sort((a, b) => b.due - a.due || a.next - b.next || label(a.subject).localeCompare(label(b.subject)));
 
       if (!rows.length) {
-        mkHome(mkMessage("No mistakes yet", "Questions you get wrong in Practice collect here and come back after 1, 3, 7 and 21 days."));
+        mkHome(mkMessage("No mistakes yet", "Questions you get wrong or mark as a guess collect here and come back after 1, 3, 7 and 21 days."));
         return;
       }
       const due = rows.reduce((n, r) => n + r.due, 0);
@@ -1981,7 +2204,7 @@
           document.getElementById("mkExp").innerHTML = `
             <div class="notes">
               <div><strong>${verdict}</strong></div>
-              <div class="row-sub">Answer: ${LETTERS[q.answer]} · First time you chose ${LETTERS[q.selected] || "—"}</div>
+              <div class="row-sub">Answer: ${LETTERS[q.answer]} · First time you ${q.selected === q.answer ? (ctx.review ? "guessed it right" : "got it right") : `chose ${LETTERS[q.selected] || "—"}`}</div>
               <p style="margin:8px 0;">${esc(q.explanation)}</p>
               ${dList ? `<div style="color:var(--text-secondary);">Distractors:${dList}</div>` : ""}
               ${q.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(q.pearl)}</div>` : ""}
@@ -2005,6 +2228,7 @@
     paintChallenge();
     paintStats();
      loadQuests();
+    if (CLOUD && readDuel()) openDuel(readDuel());
     if (CLOUD) setTimeout(() => { mkRefresh().catch(() => {}); }, 1200); // number of reviews due, on the dock
   </script>
 </body>
