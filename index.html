@@ -1131,6 +1131,7 @@
 
       const chSubject = [res.subject, mcqData.subject, subjectSel.value].find((n) => SUBJECT_CODES[n]);
       const canChallenge = res.correct && chSubject;
+      if (!res.correct && mcqData.source === "live" && CLOUD) tqSave(chSubject, mcqData, i);
 
       document.getElementById("exp").innerHTML = `
         <div class="notes">
@@ -1138,7 +1139,7 @@
           <p style="margin:6px 0;">${esc(res.explanation)}</p>
           <div style="color:var(--text-secondary);">Distractors:${dList ? "</div><div style='color:var(--text-secondary);margin-top:4px;'>" + dList : " —"}</div>
           ${res.pearl ? `<div class="pearl"><strong>Pearl:</strong> ${esc(res.pearl)}</div>` : ""}
-          ${!res.correct && mcqData.source === "bank" ? '<div class="row-sub" style="margin-top:12px;">Saved to your Mistakes tab for review.</div>' : ""}
+          ${!res.correct && (mcqData.source === "bank" || CLOUD) ? '<div class="row-sub" style="margin-top:12px;">Saved to your Mistakes tab for review.</div>' : ""}
           ${canChallenge ? '<button id="challengeBtn" class="btn-challenge tap" type="button">⚔ Challenge a Friend</button>' : ""}
           <button id="nextBtn" class="btn-secondary tap" type="button">Next Case</button>
         </div>
@@ -1309,7 +1310,7 @@
     }
 
     /* ---------- MISTAKES ----------
-       The server lists every wrong first attempt. Retrying here never touches
+       The server lists every wrong first attempt on a ranked question. Retrying here never touches
        the leaderboard. Which mistakes are fixed is kept in Telegram's own cloud
        storage (synced across the student's devices), with a copy on the device. */
     let mkSubjects = [];    // [{ subject, ids }] from the server
@@ -1353,6 +1354,79 @@
       try { mkCloud()?.setItem(key, val, () => {}); } catch {}
     }
 
+    /* Missed typed-topic questions. These are unranked and not in the question
+       bank, so each one is kept whole in the student's own Telegram cloud storage
+       under "tq_<subject code>_<time>", with a copy on this device. */
+    const TQ_MAX = 800; // Telegram allows 1024 keys per student
+    const tqLocal = "neetpg_" + (tg?.initDataUnsafe?.user?.id || "me") + "_";
+
+    // Calls Telegram cloud storage; gives null if it is missing, fails or is slow.
+    const tqCall = (method, ...args) => new Promise((done) => {
+      const cloud = mkCloud();
+      if (!cloud) return done(null);
+      setTimeout(() => done(null), 4000);
+      try { cloud[method](...args, (err, val) => done(err ? null : val)); } catch { done(null); }
+    });
+
+    // Every saved key, newest first
+    async function tqKeys() {
+      const local = Object.keys(localStorage).filter((k) => k.startsWith(tqLocal + "tq_")).map((k) => k.slice(tqLocal.length));
+      const cloud = ((await tqCall("getKeys")) || []).filter((k) => k.startsWith("tq_"));
+      return [...new Set([...cloud, ...local])].sort((a, b) => b.slice(-8).localeCompare(a.slice(-8)));
+    }
+
+    async function tqSave(subject, q, selected) {
+      const code = SUBJECT_CODES[subject];
+      if (!code) return;
+      const id = Math.floor(Date.now() / 1000).toString(16).padStart(8, "0");
+      const item = {
+        topic: q.topic, vignette: q.vignette, options: q.options, answer: q.answerIdx,
+        explanation: q.explanation, distractors: q.distractors, pearl: q.pearl, selected,
+      };
+      // Telegram allows 4096 characters per item, so shorten the notes on a very long one.
+      if (JSON.stringify(item).length > 4096) item.distractors = [];
+      if (JSON.stringify(item).length > 4096) item.explanation = String(item.explanation || "").slice(0, 800);
+      const key = `tq_${code}_${id}`;
+      const val = JSON.stringify(item);
+      try { localStorage.setItem(tqLocal + key, val); } catch {}
+      await tqCall("setItem", key, val);
+      const old = (await tqKeys()).slice(TQ_MAX);
+      if (old.length) {
+        old.forEach((k) => localStorage.removeItem(tqLocal + k));
+        await tqCall("removeItems", old);
+      }
+    }
+
+    // The saved questions for one subject, newest first
+    async function tqLoad(subject) {
+      const keys = (await tqKeys()).filter((k) => k.startsWith(`tq_${SUBJECT_CODES[subject]}_`));
+      const vals = {};
+      keys.forEach((k) => { vals[k] = localStorage.getItem(tqLocal + k); });
+      const missing = keys.filter((k) => !vals[k]);
+      for (let i = 0; i < missing.length; i += 50) {
+        const got = await tqCall("getItems", missing.slice(i, i + 50));
+        if (!got) throw new Error("Telegram did not return your saved questions. Please try again.");
+        Object.assign(vals, got);
+      }
+      return keys.map((k) => {
+        try { return { ...JSON.parse(vals[k]), id: k.slice(-8) }; } catch { return null; }
+      }).filter(Boolean);
+    }
+
+    // Adds the typed-topic mistakes to the server's list of subjects
+    function tqMerge(subjects, keys) {
+      const out = subjects.map((s) => ({ ...s, ids: [...s.ids] }));
+      keys.forEach((k) => {
+        const code = k.slice(3, -9);
+        const hit = Object.entries(SUBJECT_CODES).find(([, c]) => c === code);
+        if (!hit) return;
+        let row = out.find((s) => s.subject === hit[0]);
+        if (!row) out.push(row = { subject: hit[0], ids: [] });
+        row.ids.push(k.slice(-8));
+      });
+      return out;
+    }
+
     const mkMessage = (title, sub) => `
       <div class="card"><div class="list-row"><div>
         <span class="row-label">${esc(title)}</span><span class="row-sub">${esc(sub)}</span>
@@ -1378,9 +1452,9 @@
       if (!mkSubjects.length) paneMistakes.innerHTML = mkMessage("Loading your mistakes…", "");
       else if (mkFixed) mkPaintSubjects();
       try {
-        const [j] = await Promise.all([api("/api/attempt?view=mistakes"), mkLoadFixed()]);
+        const [j, typed] = await Promise.all([api("/api/attempt?view=mistakes"), tqKeys(), mkLoadFixed()]);
         if (view !== mkView) return;
-        mkSubjects = j.subjects || [];
+        mkSubjects = tqMerge(j.subjects || [], typed);
         mkPaintSubjects();
       } catch (e) {
         if (view === mkView) paneMistakes.innerHTML = mkMessage("Could not load your mistakes", e.message || "Please try again.");
@@ -1426,8 +1500,11 @@
       paneMistakes.innerHTML = mkMessage("Loading " + label(subject) + "…", "");
       mkBack("All subjects", loadMistakes);
       try {
-        const j = await api("/api/attempt?view=mistakes&subject=" + encodeURIComponent(subject));
-        if (view === mkView) mkPaintList(subject, j.questions || []);
+        const [j, typed] = await Promise.all([
+          api("/api/attempt?view=mistakes&subject=" + encodeURIComponent(subject)),
+          tqLoad(subject),
+        ]);
+        if (view === mkView) mkPaintList(subject, [...typed, ...(j.questions || [])]);
       } catch (e) {
         if (view !== mkView) return;
         paneMistakes.innerHTML = mkMessage("Could not load this subject", e.message || "Please try again.");
