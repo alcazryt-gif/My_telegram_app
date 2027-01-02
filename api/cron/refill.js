@@ -12,17 +12,19 @@
 //   curl -H "Authorization: Bearer $CRON_SECRET" \
 //        "https://<app>.vercel.app/api/cron/refill?subject=Anatomy" -> fill one subject now
 //   Repeat per subject to seed the bank on day one; the cron then
-//   maintains it. Each run works within a ~48s budget (maxDuration 60)
+//   maintains it. Each run works within a ~52s budget (maxDuration 60)
 //   and reports remainingDeficit so the next run continues.
 // ============================================================
 const sb = require('../_supabase');
-const { generateBatch, normVignette, SUBJECTS } = require('../_gemini');
+const { generateBatch, normVignette, SUBJECTS, claudeOn, aiUsed } = require('../_gemini');
 
 const DEFAULT_TARGET = Number(process.env.REFILL_TARGET || 30); // unseen questions per subject
-const BATCH = 5;
-const WORKERS = 3; // subjects filled at the same time
-const BUDGET_MS = 48000;
-const MIN_WINDOW_MS = 12000; // don't start a Gemini call with less than this left
+// Claude writes more slowly but allows many requests at once, so it gets
+// smaller batches across more subjects. Gemini keeps the old settings.
+const BATCH = claudeOn() ? 3 : 5;
+const WORKERS = claudeOn() ? 10 : 3; // subjects filled at the same time
+const BUDGET_MS = 52000;
+const MIN_WINDOW_MS = claudeOn() ? 30000 : 16000; // don't start a batch with less than this left
 
 module.exports = async (req, res) => {
   try {
@@ -86,7 +88,7 @@ module.exports = async (req, res) => {
         const existing = new Set(rows.map((r) => normVignette(r.vignette)));
 
         let items = [];
-        try { items = await generateBatch({ subject: p.subject, count: n, avoid }); }
+        try { items = await generateBatch({ subject: p.subject, count: n, avoid, deadline: t0 + BUDGET_MS }); }
         catch (e) { p.error = String(e.message || e); break; }
 
         const seen = new Set();
@@ -111,7 +113,7 @@ module.exports = async (req, res) => {
 
     const remainingDeficit = plan.reduce((s, p) => s + Math.max(0, p.target - p.before - p.added), 0);
     return res.json({
-      ok: true, ranAt: new Date().toISOString(), durationMs: Date.now() - t0, target,
+      ok: true, ranAt: new Date().toISOString(), durationMs: Date.now() - t0, target, ai: aiUsed(),
       results: plan.map((p) => ({
         subject: p.subject, wanted: p.target, before: p.before, added: p.added, after: p.before + p.added,
         ...(p.skipped ? { skipped: 'no fresh items' } : {}), ...(p.error ? { error: p.error } : {})
